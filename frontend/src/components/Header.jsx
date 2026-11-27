@@ -14,7 +14,7 @@ const NAV_DROPDOWNS = {
       {
         header: "Product Categories",
         items: [
-          { label: "All Products & Nursery", filter: "all", subtitle: "Explore our complete collection" },
+          { label: "All Products & Plants", filter: "all", subtitle: "Explore our complete collection" },
           { label: "Indoor Plants", filter: "Indoor Plants", subtitle: "Air purifiers, low light & more" },
           { label: "Outdoor Plants", filter: "Outdoor Plants", subtitle: "Balcony, palms & sun lovers" },
           { label: "Flowering Plants", filter: "Flowering Plants", subtitle: "Colorful indoor & outdoor blooms" },
@@ -41,7 +41,7 @@ const NAV_DROPDOWNS = {
       {
         header: "By Special Feature",
         items: [
-          { label: "All Indoor Plants", filter: "Indoor Plants", subtitle: "View all indoor nursery plants" },
+          { label: "All Indoor Plants", filter: "Indoor Plants", subtitle: "View all indoor plants" },
           { label: "🍃 Air Purifying Plants", filter: "Indoor Plants:air-purifying", subtitle: "Remove toxins & formaldehyde" },
           { label: "🌙 Low Light Plants", filter: "Indoor Plants:low-light", subtitle: "Great for dark rooms & bedrooms" },
           { label: "🐾 Pet Safe Indoor Plants", filter: "Indoor Plants:pet-friendly", subtitle: "Non-toxic for pets" },
@@ -64,7 +64,7 @@ const NAV_DROPDOWNS = {
       {
         header: "Outdoor Categories",
         items: [
-          { label: "All Outdoor Plants", filter: "Outdoor Plants", subtitle: "View all outdoor nursery plants" },
+          { label: "All Outdoor Plants", filter: "Outdoor Plants", subtitle: "View all outdoor plants" },
           { label: "🪴 Balcony & Terrace Plants", filter: "Outdoor Plants:Balcony", subtitle: "Perfect for high-rise balconies" },
           { label: "🌴 Palms & Tropical Foliage", filter: "Outdoor Plants:bestseller", subtitle: "Lush fronds & air purifiers" },
           { label: "☀️ Sun Loving Hardy Plants", filter: "Outdoor Plants:easy-care", subtitle: "Tolerates direct afternoon sun" }
@@ -332,10 +332,10 @@ export default function Header({
                 {/* Vertical Divider */}
                 <div className="header-logo-divider" />
 
-                {/* ITMU e-Haat Agri Nursery Logo */}
+                {/* ITM E-Haat Logo */}
                 <img
                   src="/images/itmu_ehaat_logo.png"
-                  alt="ITMU e-Haat Agri Nursery"
+                  alt="ITM E-Haat"
                   className="header-ehaat-logo"
                 />
               </div>

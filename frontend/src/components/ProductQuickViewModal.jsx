@@ -17,9 +17,7 @@ export default function ProductQuickViewModal({
     ? product.gallery
     : [product.image, product.imageHover].filter(Boolean);
 
-  const [selectedPot, setSelectedPot] = useState(
-    product.potOptions ? product.potOptions[0] : null
-  );
+  const [selectedPotOption, setSelectedPotOption] = useState('with_pot'); // 'with_pot' | 'without_pot'
   const [selectedSize, setSelectedSize] = useState(
     product.sizeOptions ? product.sizeOptions[0] : null
   );
@@ -32,11 +30,33 @@ export default function ProductQuickViewModal({
       const pid = product.rawId || product.id;
       if (pid) {
         fetchProductDetail(pid).then(res => {
-          if (res) setLiveProduct(prev => ({ ...prev, ...res }));
+          if (res) {
+            const pData = res.product || res;
+            setLiveProduct(prev => ({ ...prev, ...pData }));
+          }
         }).catch(() => {});
       }
     }
   }, [product]);
+
+  const hasPotOptions = Boolean(liveProduct.potOptionEnabled || liveProduct.pot_option_enabled);
+  const priceWithPot = Number(liveProduct.priceWithPot ?? liveProduct.price_with_pot ?? liveProduct.withPotPrice ?? liveProduct.price ?? 0);
+  const priceWithoutPot = Number(liveProduct.priceWithoutPot ?? liveProduct.price_without_pot ?? liveProduct.withoutPotPrice ?? liveProduct.price ?? 0);
+  const regularPrice = Number(liveProduct.price || 0);
+
+  const activeUnitPrice = hasPotOptions
+    ? (selectedPotOption === 'without_pot' ? priceWithoutPot : priceWithPot)
+    : regularPrice;
+
+  const selectedPot = hasPotOptions ? {
+    id: selectedPotOption,
+    type: selectedPotOption,
+    name: selectedPotOption === 'without_pot' ? 'Without Pot' : 'With Pot',
+    price: activeUnitPrice
+  } : null;
+
+  const totalPrice = activeUnitPrice * quantity;
+
   const [selectedImage, setSelectedImage] = useState(galleryImages[0] || product.image);
   const [isFading, setIsFading] = useState(false);
 
@@ -58,8 +78,6 @@ export default function ProductQuickViewModal({
       setIsFading(false);
     }, 200);
   };
-
-  const totalPrice = (product.price + (selectedPot ? selectedPot.extraPrice : 0)) * quantity;
 
   return (
     <div className="modal-overlay" onClick={onClose}>
@@ -162,7 +180,7 @@ export default function ProductQuickViewModal({
               </span>
               {product.originalPrice && (
                 <span style={{ fontSize: '1.1rem', textDecoration: 'line-through', color: '#64748B' }}>
-                  ₹{(product.originalPrice + (selectedPot ? selectedPot.extraPrice : 0)) * quantity}
+                  ₹{product.originalPrice * quantity}
                 </span>
               )}
               {product.discount && (
@@ -186,39 +204,55 @@ export default function ProductQuickViewModal({
             </div>
 
             {/* Pot Options */}
-            {product.potOptions && (
-              <div style={{ marginBottom: '16px' }}>
+            {hasPotOptions && (
+              <div style={{ marginBottom: '18px' }}>
                 <div style={{ fontSize: '0.85rem', fontWeight: '700', marginBottom: '8px', color: '#1C1C1C' }}>
-                  Select Planter Option: <span style={{ color: '#0A4C36' }}>{selectedPot?.name}</span>
+                  Select Planter Option: <span style={{ color: '#0A4C36' }}>{selectedPotOption === 'without_pot' ? 'Without Pot' : 'With Pot'}</span>
                 </div>
-                <div style={{ display: 'flex', gap: '8px', flexWrap: 'wrap' }}>
-                  {product.potOptions.map(pot => (
-                    <button
-                      key={pot.id}
-                      onClick={() => setSelectedPot(pot)}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        gap: '6px',
-                        padding: '8px 12px',
-                        borderRadius: '6px',
-                        border: selectedPot?.id === pot.id ? '2px solid #0A4C36' : '1px solid #CBD5E1',
-                        background: selectedPot?.id === pot.id ? '#EBF5F0' : '#FFF',
-                        fontSize: '0.8rem',
-                        fontWeight: '600'
-                      }}
-                    >
-                      <span style={{
-                        width: '12px',
-                        height: '12px',
-                        borderRadius: '50%',
-                        backgroundColor: pot.hex,
-                        border: '1px solid #94A3B8'
-                      }} />
-                      <span>{pot.name}</span>
-                      {pot.extraPrice > 0 && <span style={{ color: '#0A4C36' }}>+(₹{pot.extraPrice})</span>}
-                    </button>
-                  ))}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '10px' }}>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPotOption('with_pot')}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'flex-start',
+                      padding: '10px 14px',
+                      borderRadius: '8px',
+                      border: selectedPotOption === 'with_pot' ? '2px solid #0A4C36' : '1px solid #CBD5E1',
+                      background: selectedPotOption === 'with_pot' ? '#EBF5F0' : '#FFF',
+                      cursor: 'pointer',
+                      textAlign: 'left'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                      <span style={{ fontWeight: '700', fontSize: '0.9rem', color: '#0A4C36' }}>With Pot</span>
+                      <span style={{ fontWeight: '800', fontSize: '0.95rem', color: '#0A4C36' }}>₹{priceWithPot}</span>
+                    </div>
+                    <span style={{ fontSize: '0.75rem', color: '#64748B', marginTop: '3px' }}>Live healthy plant in pot</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPotOption('without_pot')}
+                    style={{
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'flex-start',
+                      padding: '10px 14px',
+                      borderRadius: '8px',
+                      border: selectedPotOption === 'without_pot' ? '2px solid #0A4C36' : '1px solid #CBD5E1',
+                      background: selectedPotOption === 'without_pot' ? '#EBF5F0' : '#FFF',
+                      cursor: 'pointer',
+                      textAlign: 'left'
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', width: '100%' }}>
+                      <span style={{ fontWeight: '700', fontSize: '0.9rem', color: '#0A4C36' }}>Without Pot</span>
+                      <span style={{ fontWeight: '800', fontSize: '0.95rem', color: '#0A4C36' }}>₹{priceWithoutPot}</span>
+                    </div>
+                    <span style={{ fontSize: '0.75rem', color: '#64748B', marginTop: '3px' }}>In eco nursery grow bag</span>
+                  </button>
                 </div>
               </div>
             )}
@@ -287,7 +321,7 @@ export default function ProductQuickViewModal({
                   className="btn-primary" 
                   style={{ flex: 1, justifyContent: 'center' }}
                   onClick={() => {
-                    onAddToCart(product, selectedPot, selectedSize, quantity);
+                    onAddToCart(liveProduct, selectedPot, selectedSize, quantity);
                     onClose();
                   }}
                 >

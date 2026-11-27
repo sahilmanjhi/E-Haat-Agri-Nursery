@@ -52,7 +52,7 @@ export default function AdminLayout({
       try {
         const res = await adminVerifySession();
         if (!isMounted) return;
-        if (res && res.authorized && res.user) {
+        if (res && (res.authorized || res.status === 'success') && res.user) {
           setAdminUser(res.user);
           setAccessDenied(false);
         } else {
@@ -299,7 +299,7 @@ export default function AdminLayout({
               target="_blank" 
               rel="noreferrer" 
               className="itmu-store-link-btn"
-              title="Open Public Nursery Store in new tab"
+              title="Open Public Store in new tab"
             >
               <ExternalLink size={16} />
               <span className="itmu-store-link-text">View Store</span>

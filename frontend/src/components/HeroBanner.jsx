@@ -17,7 +17,7 @@ export default function HeroBanner({ onExploreCategory }) {
           <div className="ugaoo-hero-content">
             <div className="ugaoo-hero-badge">
               <Sparkles size={14} style={{ color: '#0A4C36' }} />
-              <span>India's Premium Campus Agri-Nursery</span>
+              <span>India's Premium Campus Agri Store</span>
             </div>
 
             <h1 className="ugaoo-hero-title">
@@ -91,11 +91,11 @@ export default function HeroBanner({ onExploreCategory }) {
                 <div className="floating-card-sub">15,000+ Happy Plant Parents</div>
               </div>
 
-              {/* Floating Nursery Guarantee Card */}
+              {/* Floating Quality Guarantee Card */}
               <div className="ugaoo-floating-card bottom-left">
                 <div className="floating-badge-icon">🌿</div>
                 <div>
-                  <div className="floating-card-title">100% Nursery Grown</div>
+                  <div className="floating-card-title">100% Organically Grown</div>
                   <div className="floating-card-sub">Acclimatized & Pest-Free Stock</div>
                 </div>
               </div>

@@ -1226,24 +1226,107 @@ input, select, textarea {
   margin-bottom: 10px;
 }
 
-/* Care Specs Bar */
+/* Card Typography & Text Wrapping Protection */
+.product-card,
+.product-card *,
+.itmu-product-grid-card,
+.itmu-product-grid-card *,
+.itmu-store-card-preview,
+.itmu-store-card-preview * {
+  word-break: normal;
+}
+
+/* Care Specs Bar - Equal-width responsive columns */
 .card-care-specs {
   display: flex;
   align-items: center;
-  gap: 12px;
-  background: var(--accent-light);
-  padding: 6px 10px;
-  border-radius: var(--radius-sm);
+  justify-content: space-between;
+  width: 100%;
+  box-sizing: border-box;
+  background: var(--accent-light, #EAF5F0);
+  padding: 6px 8px;
+  border-radius: var(--radius-sm, 6px);
   margin-bottom: 14px;
-  font-size: 0.75rem;
+  font-size: 0.74rem;
   font-weight: 600;
-  color: var(--primary);
+  color: var(--primary, #0A4C36);
+  min-height: 32px;
+  overflow: hidden;
 }
 
 .care-spec-item {
+  flex: 1 1 0;
+  min-width: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+  text-align: center;
+  line-height: 1;
+  padding: 0 2px;
+}
+
+.care-spec-item span {
+  white-space: nowrap !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+  font-size: 0.73rem;
+  line-height: 1.2;
+  display: inline-block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.care-spec-item svg,
+.care-spec-item .care-spec-icon {
+  flex-shrink: 0 !important;
+  width: 13px !important;
+  height: 13px !important;
+  display: inline-block;
+  vertical-align: middle;
+}
+
+.care-spec-divider,
+.card-care-specs .care-spec-divider,
+.card-care-specs > div:not(.care-spec-item) {
+  width: 1px;
+  height: 14px;
+  background-color: #CADFD4;
+  flex-shrink: 0;
+  margin: 0 3px;
+  align-self: center;
+  font-size: 0;
+  overflow: hidden;
+  border: none;
+}
+
+/* Pot Options Tag */
+.card-pot-options-tag {
   display: flex;
   align-items: center;
-  gap: 4px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  margin-bottom: 10px;
+  font-size: 0.72rem;
+  color: #064E35;
+  background: #F0FDF4;
+  padding: 4px 8px;
+  border-radius: 4px;
+  border: 1px solid #BBF7D0;
+  word-break: normal;
+}
+
+.card-pot-options-tag span {
+  white-space: nowrap;
+  word-break: normal;
+}
+
+.card-pot-dot {
+  color: #064E35;
+  opacity: 0.6;
 }
 
 /* Ratings */
@@ -5221,7 +5304,7 @@ input, select, textarea {
 }
  /* ==========================================================================
    ITMU E-HAAT ADMIN DASHBOARD (REFERENCE DESIGN SYSTEM)
-   Brand: ITMU E-Haat – Agri Nursery | “Freshness at Your Doorstep.”
+   Brand: ITM E-Haat | “Freshness at Your Doorstep.”
    Dark Green Sidebar: #0D3B22 | Active Mint Pill: #BBE2C6 | Canvas: #F8FAF7
    Header Banner: “Nurturing A Greener Tomorrow”
    ========================================================================== */
@@ -8114,12 +8197,26 @@ input, select, textarea {
 
 .itmu-grid-card-specs {
   display: flex;
-  gap: 12px;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
   font-size: 0.78rem;
   color: #64748B;
   padding: 8px 0;
   border-top: 1px solid #F1F5F9;
   margin-bottom: 14px;
+}
+
+.itmu-grid-card-specs span {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  white-space: nowrap !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+  flex: 1;
+  justify-content: center;
+  min-width: 0;
 }
 
 .itmu-grid-card-footer {
@@ -8422,6 +8519,21 @@ input, select, textarea {
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  word-break: normal;
+  overflow-wrap: break-word;
+}
+
+.itmu-preview-care-grid div svg {
+  flex-shrink: 0;
+}
+
+.itmu-preview-care-grid div span {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  word-break: normal;
+  overflow-wrap: normal;
 }
 
 .itmu-preview-modal-foot {
@@ -8723,7 +8835,7 @@ input, select, textarea {
   border-color: #CBD5E1;
 }
 
-/* Nursery Preset Thumbnails Grid */
+/* Botanical Preset Thumbnails Grid */
 .itmu-preset-images-grid {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(110px, 1fr));
@@ -8934,6 +9046,8 @@ input, select, textarea {
 
 .itmu-store-preview-care-pills {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
   gap: 6px;
   font-size: 0.72rem;
   color: #64748B;
@@ -8942,8 +9056,17 @@ input, select, textarea {
 
 .itmu-store-preview-care-pills span {
   background-color: #F8FAFC;
-  padding: 2px 6px;
+  padding: 3px 6px;
   border-radius: 4px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  white-space: nowrap !important;
+  word-break: normal !important;
+  overflow-wrap: normal !important;
+  flex: 1;
+  min-width: 0;
 }
 
 .itmu-store-preview-add-btn {
@@ -10550,8 +10673,40 @@ img, video, iframe, svg {
 
   .card-care-specs {
     font-size: 0.68rem !important;
-    gap: 4px !important;
+    padding: 5px 4px !important;
+    gap: 0 !important;
     margin-bottom: 8px !important;
+    min-height: 28px !important;
+  }
+
+  .care-spec-item {
+    gap: 3px !important;
+    padding: 0 1px !important;
+    min-width: 0 !important;
+  }
+
+  .care-spec-item span {
+    font-size: 0.66rem !important;
+  }
+
+  .care-spec-item svg,
+  .care-spec-item .care-spec-icon {
+    width: 11px !important;
+    height: 11px !important;
+  }
+
+  .care-spec-divider,
+  .card-care-specs .care-spec-divider,
+  .card-care-specs > div:not(.care-spec-item) {
+    height: 12px !important;
+    margin: 0 1px !important;
+  }
+
+  .card-pot-options-tag {
+    font-size: 0.66rem !important;
+    padding: 3px 6px !important;
+    margin-bottom: 8px !important;
+    gap: 2px 4px !important;
   }
 
   .price-current {

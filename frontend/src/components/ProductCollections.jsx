@@ -60,7 +60,7 @@ export default function ProductCollections({
       label: 'New Arrivals',
       icon: <TrendingUp size={16} />,
       badge: 'Freshly Harvested',
-      title: 'New Nursery Arrivals',
+      title: 'New Botanical Arrivals',
       subtitle: 'Freshly potted arrivals ready to brighten your desks, balconies, and bedrooms.',
       items: newArrivals,
       viewAllCategory: 'Flowering Plants'

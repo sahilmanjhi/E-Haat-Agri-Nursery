@@ -273,4 +273,4 @@ class Command(BaseCommand):
             status = "Created" if created else "Existing"
             self.stdout.write(f"[{status}] Product: {prod.name} (Rs {prod.price})")
 
-        self.stdout.write(self.style.SUCCESS("Successfully seeded nursery data!"))
+        self.stdout.write(self.style.SUCCESS("Successfully seeded store data!"))

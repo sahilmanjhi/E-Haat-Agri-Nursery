@@ -40,7 +40,7 @@ export default function PromoBanner({ onExploreCategory }) {
             <div className="ugaoo-promo-content">
               <span className="ugaoo-promo-tag accent">
                 <Sparkles size={13} />
-                <span>AGRI-NURSERY EXCLUSIVE</span>
+                <span>AGRI STORE EXCLUSIVE</span>
               </span>
               <h3 className="ugaoo-promo-title">Up to 35% OFF Planters & Soil</h3>
               <p className="ugaoo-promo-desc">

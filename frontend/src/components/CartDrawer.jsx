@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { X, Trash2, ShoppingBag, ArrowRight, Tag, ShieldCheck, Sparkles, Lock } from 'lucide-react';
+import { X, Trash2, ShoppingBag, ArrowRight, Tag, ShieldCheck, Sparkles } from 'lucide-react';
 
 export default function CartDrawer({ 
   isOpen, 
@@ -15,9 +15,19 @@ export default function CartDrawer({
   const [appliedCoupon, setAppliedCoupon] = useState(null);
   const [couponError, setCouponError] = useState('');
 
+  const getItemUnitPrice = (item) => {
+    if (item.selectedPot && item.selectedPot.price !== undefined && item.selectedPot.price !== null) {
+      return Number(item.selectedPot.price);
+    }
+    if (item.unit_price !== undefined && item.unit_price !== null) {
+      return Number(item.unit_price);
+    }
+    return Number(item.price || 0);
+  };
+
   const subtotal = cartItems.reduce((acc, item) => {
-    const potExtra = item.selectedPot ? item.selectedPot.extraPrice : 0;
-    return acc + (item.price + potExtra) * item.quantity;
+    const itemPrice = getItemUnitPrice(item);
+    return acc + itemPrice * item.quantity;
   }, 0);
 
   const freeShippingThreshold = 499;
@@ -80,16 +90,16 @@ export default function CartDrawer({
         <div className="cart-body">
           {cartItems.length > 0 ? (
             cartItems.map((item, idx) => {
-              const potExtra = item.selectedPot ? item.selectedPot.extraPrice : 0;
-              const itemPrice = item.price + potExtra;
+              const itemPrice = getItemUnitPrice(item);
+              const potName = item.selectedPot?.name || item.pot_option || '';
               return (
                 <div key={`${item.id}-${idx}`} className="cart-item">
                   <img src={item.image} alt={item.name} />
                   <div className="cart-item-info">
                     <div className="cart-item-title">{item.name}</div>
-                    {item.selectedPot && (
-                      <div className="cart-item-pot">
-                        Planter: {item.selectedPot.name}
+                    {potName && (
+                      <div className="cart-item-pot" style={{ color: '#064E35', fontWeight: '600' }}>
+                        Option: {potName} (₹{itemPrice})
                       </div>
                     )}
                     {item.selectedSize && (
@@ -171,31 +181,21 @@ export default function CartDrawer({
               <span>₹{grandTotal}</span>
             </div>
 
-            {user ? (
-              <button 
-                className="checkout-btn"
-                onClick={() => {
-                  onProceedToCheckout({ subtotal, discountAmount, shippingCost, grandTotal, appliedCoupon });
-                  onClose();
-                }}
-              >
-                <span>Proceed to Checkout • ₹{grandTotal}</span>
-                <ArrowRight size={18} />
-              </button>
-            ) : (
-              <button
-                className="checkout-btn"
-                onClick={() => {
-                  onProceedToCheckout({ subtotal, discountAmount, shippingCost, grandTotal, appliedCoupon });
-                }}
-                style={{ background: '#0A4C36' }}
-                title="Login with mobile number to place order"
-              >
-                <Lock size={18} />
-                <span>Login with Mobile to Order • ₹{grandTotal}</span>
-                <ArrowRight size={18} />
-              </button>
-            )}
+            <button 
+              className="checkout-btn"
+              onClick={() => {
+                if (!user) {
+                  if (onOpenAuth) onOpenAuth();
+                  return;
+                }
+                onProceedToCheckout({ subtotal, discountAmount, shippingCost, grandTotal, appliedCoupon });
+                onClose();
+              }}
+              title="Proceed to Checkout"
+            >
+              <span>Proceed to Checkout • ₹{grandTotal}</span>
+              <ArrowRight size={18} />
+            </button>
 
             <div style={{
               display: 'flex',
@@ -207,7 +207,7 @@ export default function CartDrawer({
               marginTop: '12px'
             }}>
               <ShieldCheck size={14} style={{ color: '#0A4C36' }} />
-              <span>100% Secure Checkout • Ugaoo Quality Guarantee</span>
+              <span>100% Secure Checkout • ITMU E-Haat Quality Guarantee</span>
             </div>
           </div>
         )}

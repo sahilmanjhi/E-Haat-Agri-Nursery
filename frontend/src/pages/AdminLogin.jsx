@@ -169,9 +169,9 @@ export default function AdminLogin({ onLoginSuccess }) {
 
       {/* Navigation header row */}
       <header className="admin-top-nav">
-        <a href="/" className="admin-back-store-btn" title="Return to nursery storefront">
+        <a href="/" className="admin-back-store-btn" title="Return to storefront">
           <ArrowLeft size={16} />
-          <span>Back to Nursery Store</span>
+          <span>Back to Store</span>
         </a>
 
         <div className="admin-status-badge">
@@ -201,7 +201,7 @@ export default function AdminLogin({ onLoginSuccess }) {
 
             <h1 className="admin-login-heading">Welcome Back, Admin.</h1>
             <p className="admin-login-subtext">
-              Sign in to manage plant inventory, verify orders, and oversee nursery operations.
+              Sign in to manage plant inventory, verify orders, and oversee store operations.
             </p>
           </div>
 
@@ -315,7 +315,7 @@ export default function AdminLogin({ onLoginSuccess }) {
               <span>Authorized administrators only</span>
             </div>
             <p className="admin-security-subnote">
-              Unauthorized access attempts to the nursery administrative system are monitored and restricted.
+              Unauthorized access attempts to the administrative system are monitored and restricted.
             </p>
           </div>
 

@@ -78,7 +78,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
       try {
         const res = await adminVerifySession();
         if (!isMounted) return;
-        if (res && res.authorized && res.user) {
+        if (res && (res.authorized || res.status === 'success') && res.user) {
           setAdminUser(res.user);
           setAccessDenied(false);
         } else {
@@ -215,18 +215,10 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
   // Real database products ordered by reviews and rating
   const topSellingProducts = stats?.top_selling_products || [];
 
-  // Plant image resolver
-  const getPlantThumb = (img, name) => {
-    if (img && img.startsWith('/images/')) return img;
-    const lower = (name || '').toLowerCase();
-    if (lower.includes('snake')) return '/images/plants/snake_plant.png';
-    if (lower.includes('monstera')) return '/images/plants/monstera.png';
-    if (lower.includes('zz')) return '/images/plants/zz_plant.png';
-    if (lower.includes('lily')) return '/images/plants/peace_lily.png';
-    if (lower.includes('palm') || lower.includes('areca')) return '/images/plants/areca_palm.jpg';
-    if (lower.includes('jade') || lower.includes('money')) return '/images/plants/jade_plant.jpg';
-    if (lower.includes('seed')) return '/images/plants/heirloom_seeds.jpg';
-    return '/images/plants/snake_plant.png';
+  // Plant image resolver - Priority: 1. Exact product image, 2. Default placeholder
+  const getPlantThumb = (img) => {
+    if (img && typeof img === 'string' && img.trim()) return img.trim();
+    return '/images/placeholder_plant.png';
   };
 
   // Low stock alert items from real DB
@@ -496,7 +488,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                     <div className="itmu-notif-item">
                       <div className="itmu-notif-dot" />
                       <div>
-                        <p><strong>Nursery Catalog Loaded:</strong> {metrics.total_products} botanical varieties live in database.</p>
+                        <p><strong>Store Catalog Loaded:</strong> {metrics.total_products} botanical varieties live in database.</p>
                         <small>2 min ago</small>
                       </div>
                     </div>
@@ -609,7 +601,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                 </span>
               </div>
               <p className="itmu-page-subtitle">
-                Here's what's happening with your nursery business today.
+                Here's what's happening with your ITM E-Haat store today.
               </p>
             </div>
 
@@ -1117,7 +1109,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                     <Box size={18} color="#146B3A" />
                     <h3>Inventory Health</h3>
                   </div>
-                  <p className="itmu-panel-sub">Real-time nursery inventory monitoring</p>
+                  <p className="itmu-panel-sub">Real-time store inventory monitoring</p>
                 </div>
                 <button 
                   type="button" 
@@ -1240,7 +1232,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                           className="itmu-topsell-thumb"
                           onError={(e) => {
                             e.target.onerror = null;
-                            e.target.src = '/images/plants/snake_plant.png';
+                            e.target.src = '/images/placeholder_plant.png';
                           }}
                         />
                         <div className="itmu-topsell-info">
@@ -1403,7 +1395,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                               className="itmu-plant-table-img" 
                               onError={(e) => {
                                 e.target.onerror = null;
-                                e.target.src = '/images/plants/snake_plant.png';
+                                e.target.src = '/images/placeholder_plant.png';
                               }}
                             />
                             <div style={{ display: 'flex', flexDirection: 'column' }}>
@@ -1452,9 +1444,9 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
           <div className="itmu-modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="itmu-modal-header">
               <div className="itmu-modal-title">
-                {activeModal === 'add_product' && <><Plus size={20} color="#146B3A" /><h3>Nursery Botanical Catalog ({metrics.total_products} Products)</h3></>}
-                {activeModal === 'categories' && <><Layers size={20} color="#146B3A" /><h3>Nursery Categories ({metrics.total_categories} Segments)</h3></>}
-                {activeModal === 'inventory' && <><Box size={20} color="#146B3A" /><h3>Nursery Stock &amp; Inventory Management</h3></>}
+                {activeModal === 'add_product' && <><Plus size={20} color="#146B3A" /><h3>Botanical Catalog ({metrics.total_products} Products)</h3></>}
+                {activeModal === 'categories' && <><Layers size={20} color="#146B3A" /><h3>Store Categories ({metrics.total_categories} Segments)</h3></>}
+                {activeModal === 'inventory' && <><Box size={20} color="#146B3A" /><h3>Stock &amp; Inventory Management</h3></>}
                 {activeModal === 'orders' && <><ShoppingCart size={20} color="#146B3A" /><h3>Customer Orders Fulfillment</h3></>}
                 {activeModal === 'order_detail' && <><ShoppingCart size={20} color="#146B3A" /><h3>Order Details &bull; {selectedOrder?.id}</h3></>}
               </div>
@@ -1498,7 +1490,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                 <div>
                   <div className="itmu-modal-alert">
                     <Layers size={18} color="#146B3A" />
-                    <span>Existing database records: <strong>{metrics.total_categories} nursery categories</strong> registered.</span>
+                    <span>Existing database records: <strong>{metrics.total_categories} categories</strong> registered.</span>
                   </div>
                   <div className="itmu-cat-grid">
                     {(inventoryHealth.category_distribution || []).map((cat, i) => (
@@ -1607,7 +1599,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                     </div>
                     <div>
                       <small>Items</small>
-                      <strong>{selectedOrder.items || 'Nursery Plant Assortment'}</strong>
+                      <strong>{selectedOrder.items || 'Botanical Plant Assortment'}</strong>
                     </div>
                   </div>
                 </div>

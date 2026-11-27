@@ -23,14 +23,16 @@ import {
   Lock,
   ChevronRight,
   MoreVertical,
-  Check
+  Check,
+  Trash2
 } from 'lucide-react';
 import AdminLayout from '../components/AdminLayout';
 import {
   fetchAdminCustomers,
   fetchAdminCustomerDetail,
   toggleAdminCustomerStatus,
-  createAdminCustomer
+  createAdminCustomer,
+  deleteAdminCustomer
 } from '../services/api';
 
 export default function AdminCustomers({ onLogout, onNavigate }) {
@@ -38,6 +40,10 @@ export default function AdminCustomers({ onLogout, onNavigate }) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [toast, setToast] = useState(null);
+
+  // Delete confirmation modal state
+  const [deleteModalCustomer, setDeleteModalCustomer] = useState(null);
+  const [isDeletingCustomer, setIsDeletingCustomer] = useState(false);
 
   // Customer records & telemetry
   const [customers, setCustomers] = useState([]);
@@ -78,6 +84,33 @@ export default function AdminCustomers({ onLogout, onNavigate }) {
     setTimeout(() => {
       setToast(null);
     }, 3800);
+  };
+
+  // Permanently delete customer handler
+  const confirmDeleteCustomer = async () => {
+    if (!deleteModalCustomer) return;
+    setIsDeletingCustomer(true);
+    const custName = deleteModalCustomer.name || deleteModalCustomer.username;
+    try {
+      const res = await deleteAdminCustomer(deleteModalCustomer.id);
+      if (res && res.status === 'success') {
+        setCustomers((prev) => prev.filter((c) => c.id !== deleteModalCustomer.id));
+        setMetrics((prev) => ({
+          ...prev,
+          total_customers: Math.max(0, (prev.total_customers || 1) - 1),
+          active_customers: deleteModalCustomer.is_active ? Math.max(0, (prev.active_customers || 1) - 1) : (prev.active_customers || 0),
+          customers_with_orders: (deleteModalCustomer.orders_count > 0) ? Math.max(0, (prev.customers_with_orders || 1) - 1) : (prev.customers_with_orders || 0)
+        }));
+        showToast(`Customer account "${custName}" was permanently deleted.`, 'success');
+      } else {
+        showToast(res?.message || 'Failed to delete customer.', 'error');
+      }
+    } catch (err) {
+      showToast('Network error while deleting customer account.', 'error');
+    } finally {
+      setIsDeletingCustomer(false);
+      setDeleteModalCustomer(null);
+    }
   };
 
   // Load customer records from database
@@ -713,7 +746,7 @@ export default function AdminCustomers({ onLogout, onNavigate }) {
                     <th style={{ padding: '14px 18px', minWidth: 110, whiteSpace: 'nowrap', fontSize: '0.78rem', fontWeight: 700, color: '#527867', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                       Status
                     </th>
-                    <th style={{ padding: '14px 18px', minWidth: 160, whiteSpace: 'nowrap', fontSize: '0.78rem', fontWeight: 700, color: '#527867', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right' }}>
+                    <th style={{ padding: '14px 18px', minWidth: 200, whiteSpace: 'nowrap', fontSize: '0.78rem', fontWeight: 700, color: '#527867', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right' }}>
                       Actions
                     </th>
                   </tr>
@@ -922,6 +955,38 @@ export default function AdminCustomers({ onLogout, onNavigate }) {
                               }}
                             >
                               {cust.is_active ? 'Suspend' : 'Activate'}
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setDeleteModalCustomer(cust)}
+                              title="Delete Customer Account Permanently"
+                              style={{
+                                padding: '6px 10px',
+                                borderRadius: 8,
+                                border: '1.5px solid #FCA5A5',
+                                background: '#FEF2F2',
+                                color: '#DC2626',
+                                fontSize: '0.78rem',
+                                fontWeight: 700,
+                                cursor: 'pointer',
+                                display: 'inline-flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                transition: 'all 0.15s ease'
+                              }}
+                              onMouseEnter={(e) => {
+                                e.currentTarget.style.backgroundColor = '#DC2626';
+                                e.currentTarget.style.color = '#FFFFFF';
+                                e.currentTarget.style.borderColor = '#DC2626';
+                              }}
+                              onMouseLeave={(e) => {
+                                e.currentTarget.style.backgroundColor = '#FEF2F2';
+                                e.currentTarget.style.color = '#DC2626';
+                                e.currentTarget.style.borderColor = '#FCA5A5';
+                              }}
+                            >
+                              <Trash2 size={13} />
                             </button>
                           </div>
                         </td>
@@ -1375,6 +1440,85 @@ export default function AdminCustomers({ onLogout, onNavigate }) {
                 </button>
               </div>
             </form>
+          </div>
+        </div>
+      )}
+
+      {/* ================= DELETE CONFIRMATION MODAL ================= */}
+      {deleteModalCustomer && (
+        <div className="itmu-modal-backdrop" onClick={() => !isDeletingCustomer && setDeleteModalCustomer(null)}>
+          <div className="itmu-confirm-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="itmu-confirm-modal-icon">
+              <Trash2 size={28} color="#DC2626" />
+            </div>
+
+            <h3 className="itmu-confirm-modal-title">Delete Customer Account</h3>
+            <p className="itmu-confirm-modal-desc">
+              Are you sure you want to permanently delete customer{' '}
+              <strong>"{deleteModalCustomer.name || deleteModalCustomer.username}"</strong>?
+              This will permanently remove the user credentials and profile from the database.
+            </p>
+
+            <div className="itmu-confirm-modal-preview">
+              <div style={{ flex: 1 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <strong style={{ fontSize: '0.95rem', color: '#172B24' }}>
+                    {deleteModalCustomer.name || deleteModalCustomer.username}
+                  </strong>
+                  <span style={{
+                    fontSize: '0.75rem',
+                    fontWeight: 700,
+                    padding: '2px 8px',
+                    borderRadius: 999,
+                    background: deleteModalCustomer.is_active ? '#DCFCE7' : '#F3F4F6',
+                    color: deleteModalCustomer.is_active ? '#15803D' : '#6B7280'
+                  }}>
+                    {deleteModalCustomer.is_active ? 'Active' : 'Suspended'}
+                  </span>
+                </div>
+                <p style={{ margin: '2px 0', fontSize: '0.82rem', color: '#64748B' }}>
+                  Email: <strong>{deleteModalCustomer.email || '—'}</strong> • Phone: {deleteModalCustomer.phone || '—'}
+                </p>
+                <p style={{ margin: '2px 0', fontSize: '0.82rem', color: '#64748B' }}>
+                  Orders Placed: <strong>{deleteModalCustomer.orders_count || 0}</strong> • Total Spent: <strong>₹{Number(deleteModalCustomer.total_spent || 0).toLocaleString('en-IN')}</strong>
+                </p>
+              </div>
+            </div>
+
+            <div className="itmu-confirm-modal-buttons">
+              <button
+                type="button"
+                className="itmu-btn-outline"
+                onClick={() => setDeleteModalCustomer(null)}
+                disabled={isDeletingCustomer}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="itmu-btn-danger"
+                onClick={confirmDeleteCustomer}
+                disabled={isDeletingCustomer}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6
+                }}
+              >
+                {isDeletingCustomer ? (
+                  <>
+                    <RefreshCw size={15} className="itmu-spin" />
+                    <span>Deleting...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 size={16} />
+                    <span>Delete Account</span>
+                  </>
+                )}
+              </button>
+            </div>
           </div>
         </div>
       )}

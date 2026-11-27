@@ -1,4 +1,4 @@
-// Category slug utilities and metadata mapping for ITMU e-Haat Agri Nursery
+// Category slug utilities and metadata mapping for ITM E-Haat
 
 export const STANDARD_CATEGORIES = [
   { id: 'all', name: 'All Products', slug: 'all' },
@@ -121,9 +121,9 @@ export const getCategoryMeta = (slug, availableCategories = []) => {
       id: 'all',
       slug: 'all',
       name: 'All Products',
-      title: 'Complete Nursery Plants & Garden Collection',
+      title: 'Complete Plants & Garden Collection',
       subtitle: 'Browse all farm-fresh indoor plants, vibrant flowering plants, fruit saplings, heirloom seeds, and garden essentials grown with care.',
-      badge: 'NURSERY EXCLUSIVE',
+      badge: 'STORE EXCLUSIVE',
       bannerImg: '/images/hero/bring_nature_indoors.jpg',
       filterFn: () => true
     };
@@ -137,7 +137,7 @@ export const getCategoryMeta = (slug, availableCategories = []) => {
       slug: 'flowering-plants',
       name: displayName,
       title: 'Fresh Blooming Flowers & Flowering Plants',
-      subtitle: matchedDesc || 'Brighten your home and garden with our vibrant, nursery-grown blooming flowers. Fresh, fragrant, and guaranteed healthy.',
+      subtitle: matchedDesc || 'Brighten your home and garden with our vibrant, farm-grown blooming flowers. Fresh, fragrant, and guaranteed healthy.',
       badge: 'FRESH BLOOMS',
       bannerImg: '/images/plants/peace_lily.png',
       filterFn: (p) => isProductInCategory(p, 'flowering-plants', displayName)
@@ -248,8 +248,8 @@ export const getCategoryMeta = (slug, availableCategories = []) => {
     slug: normalized,
     name: finalName,
     title: `${finalName} Collection`,
-    subtitle: matchedDesc || `Explore our nursery-grown ${finalName.toLowerCase()} selection with guaranteed freshness and doorstep delivery.`,
-    badge: 'NURSERY FRESH',
+    subtitle: matchedDesc || `Explore our farm-grown ${finalName.toLowerCase()} selection with guaranteed freshness and doorstep delivery.`,
+    badge: 'FARM FRESH',
     bannerImg: '/images/categories/indoor_plants.jpg',
     filterFn: (p) => isProductInCategory(p, normalized, finalName)
   };

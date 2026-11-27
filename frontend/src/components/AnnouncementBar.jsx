@@ -19,9 +19,9 @@ export default function AnnouncementBar() {
       text: 'Get 10% Off on Orders Above ₹1,499'
     },
     {
-      id: 'nursery',
+      id: 'plants',
       icon: '🪴',
-      text: 'Fresh Nursery Plants Available'
+      text: 'Fresh Plants Available'
     }
   ];
 
@@ -40,7 +40,7 @@ export default function AnnouncementBar() {
         {/* Left Live Badge (Desktop) */}
         <div className="announcement-left-info">
           <span className="live-pulse"></span>
-          <span className="info-text">ITMU e-Haat Nursery</span>
+          <span className="info-text">ITM E-Haat</span>
         </div>
 
         {/* Infinite Marquee Track Viewport */}

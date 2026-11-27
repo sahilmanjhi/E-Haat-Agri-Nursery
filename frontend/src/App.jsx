@@ -62,6 +62,7 @@ export default function App() {
   // Auth state
   const [currentUser, setCurrentUser] = useState(null);
   const [isAuthOpen, setIsAuthOpen] = useState(false);
+  const [pendingCartAction, setPendingCartAction] = useState(null);
   const [isOrdersOpen, setIsOrdersOpen] = useState(false);
 
   // Path-based routing for Admin portal
@@ -97,7 +98,7 @@ export default function App() {
       ]);
       if (Array.isArray(cats) && cats.length > 0) setCategories(cats);
       if (Array.isArray(prods)) setProducts(prods);
-      if (cart && Array.isArray(cart.items) && cart.items.length > 0) {
+      if (cart && Array.isArray(cart.items)) {
         setCartItems(cart.items.map(item => ({
           ...item,
           cartItemId: item.id,
@@ -189,14 +190,24 @@ export default function App() {
   const handleLogout = async () => {
     await logoutUser();
     setCurrentUser(null);
+    setCartItems([]);
+    setIsCartOpen(false);
   };
 
-  // Cart operations
-  const handleAddToCart = async (product, pot = null, size = null, qty = 1) => {
+  // Core internal function to add an item to the cart
+  const performAddToCart = async (product, pot = null, size = null, qty = 1) => {
     const prodId = product.rawId || product.id;
+    const hasPotOptions = Boolean(product.potOptionEnabled || product.pot_option_enabled);
+    const chosenPot = pot || (hasPotOptions ? {
+      id: 'with_pot',
+      type: 'with_pot',
+      name: 'With Pot',
+      price: Number(product.priceWithPot ?? product.withPotPrice ?? product.price ?? 0)
+    } : null);
+
     if (prodId) {
       try {
-        const res = await addToCart(prodId, qty);
+        const res = await addToCart(prodId, qty, chosenPot);
         if (res && res.status === 'error') {
           alert(res.message || 'Cannot add item to cart: insufficient stock.');
           return;
@@ -204,8 +215,21 @@ export default function App() {
       } catch (e) {}
     }
 
+    try {
+      const serverCart = await fetchCart();
+      if (serverCart && Array.isArray(serverCart.items)) {
+        setCartItems(serverCart.items.map(item => ({
+          ...item,
+          cartItemId: item.id,
+          id: item.product_id || item.product,
+        })));
+        setIsCartOpen(true);
+        return;
+      }
+    } catch (e) {}
+
     const existingIdx = cartItems.findIndex(
-      item => item.id === product.id && item.selectedPot?.id === pot?.id && item.selectedSize === size
+      item => item.id === product.id && (item.selectedPot?.name || '') === (chosenPot?.name || '') && item.selectedSize === size
     );
 
     if (existingIdx > -1) {
@@ -217,7 +241,8 @@ export default function App() {
         ...cartItems,
         {
           ...product,
-          selectedPot: pot || (product.potOptions ? product.potOptions[0] : null),
+          price: chosenPot ? chosenPot.price : product.price,
+          selectedPot: chosenPot,
           selectedSize: size || (product.sizeOptions ? product.sizeOptions[0] : null),
           quantity: qty
         }
@@ -227,22 +252,74 @@ export default function App() {
     setIsCartOpen(true);
   };
 
-  const handleUpdateCartQty = (item, newQty) => {
-    if (item.cartItemId) {
-      updateCartItemQuantity(item.cartItemId, newQty).catch(() => {});
+  // User-facing Add to Cart: requires customer to be logged in before adding items to cart
+  const handleAddToCart = async (product, pot = null, size = null, qty = 1) => {
+    if (!currentUser) {
+      setPendingCartAction({ product, pot, size, qty });
+      setIsAuthOpen(true);
+      return;
     }
-    if (newQty <= 0) {
-      setCartItems(cartItems.filter(i => i !== item));
+    await performAddToCart(product, pot, size, qty);
+  };
+
+  // User-facing Cart icon click handler:
+  // Requires login to view/manage cart; otherwise opens AuthModal
+  const handleOpenCart = () => {
+    if (!currentUser) {
+      setPendingCartAction({ openCartOnly: true });
+      setIsAuthOpen(true);
     } else {
-      setCartItems(cartItems.map(i => i === item ? { ...i, quantity: newQty } : i));
+      setIsCartOpen(true);
     }
   };
 
-  const handleRemoveCartItem = (item) => {
-    if (item.cartItemId) {
-      removeCartItem(item.cartItemId).catch(() => {});
+  const handleUpdateCartQty = async (item, newQty) => {
+    if (newQty <= 0) {
+      await handleRemoveCartItem(item);
+      return;
     }
-    setCartItems(cartItems.filter(i => i !== item));
+    const targetItemId = item.cartItemId || item.id;
+    setCartItems(prev => prev.map(i => ((i.cartItemId && i.cartItemId === targetItemId) || i.id === targetItemId) ? { ...i, quantity: newQty } : i));
+    if (targetItemId) {
+      try {
+        const res = await updateCartItemQuantity(targetItemId, newQty);
+        if (res && res.cart && Array.isArray(res.cart.items)) {
+          setCartItems(res.cart.items.map(itm => ({
+            ...itm,
+            cartItemId: itm.id,
+            id: itm.product_id || itm.product,
+          })));
+        }
+      } catch (e) {}
+    }
+  };
+
+  const handleRemoveCartItem = async (item) => {
+    const targetItemId = item.cartItemId || item.id;
+    const prodId = item.product_id || item.product || item.id;
+
+    // 1. Immediately remove from frontend state for instant UI responsiveness
+    setCartItems(prev => prev.filter(i => {
+      const matchCartItem = targetItemId && (i.cartItemId === targetItemId || i.id === targetItemId);
+      const matchProduct = prodId && (i.product_id === prodId || i.id === prodId);
+      return !matchCartItem && !matchProduct;
+    }));
+
+    // 2. Persist deletion to backend database
+    if (targetItemId) {
+      try {
+        const res = await removeCartItem(targetItemId);
+        if (res && res.cart && Array.isArray(res.cart.items)) {
+          setCartItems(res.cart.items.map(itm => ({
+            ...itm,
+            cartItemId: itm.id,
+            id: itm.product_id || itm.product,
+          })));
+        }
+      } catch (err) {
+        console.error('Failed to remove cart item:', err);
+      }
+    }
   };
 
   // Wishlist toggle
@@ -257,8 +334,8 @@ export default function App() {
 
   // Helper for human readable category section titles
   const getCategoryTitle = (catKey) => {
-    if (!catKey || catKey === 'all') return 'All Bestselling Nursery Collection';
-    if (catKey === 'bestsellers') return 'Bestselling Nursery Collection';
+    if (!catKey || catKey === 'all') return 'All Bestselling Collection';
+    if (catKey === 'bestsellers') return 'Bestselling Collection';
     if (catKey === 'air-purifying') return 'Air Purifying Plants Collection';
     if (catKey === 'pet-friendly') return '100% Pet-Safe Houseplants';
     if (catKey === 'low-light') return 'Low-Light Tolerant Plants';
@@ -448,7 +525,7 @@ export default function App() {
         setActiveCategory={(cat) => navigate('/collections/' + categoryToSlug(cat))}
         cartCount={cartItems.reduce((acc, i) => acc + i.quantity, 0)}
         wishlistCount={wishlistItems.length}
-        onOpenCart={() => setIsCartOpen(true)}
+        onOpenCart={handleOpenCart}
         onOpenWishlist={() => setIsWishlistOpen(true)}
         onOpenQuiz={() => setIsQuizOpen(true)}
         onSelectProduct={(p) => setQuickViewProduct(p)}
@@ -691,23 +768,56 @@ export default function App() {
         }}
         cartItems={cartItems}
         summary={checkoutSummary}
-        onOrderSuccess={() => {
+        onOrderSuccess={(createdOrderId) => {
           setCartItems([]);
           setCheckoutSummary(null);
           clearCart().catch(() => {});
+        }}
+        onViewOrders={() => {
+          setIsCheckoutOpen(false);
+          setCheckoutSummary(null);
+          setIsOrdersOpen(true);
         }}
         user={currentUser}
       />
 
       <AuthModal
         isOpen={isAuthOpen}
-        onClose={() => setIsAuthOpen(false)}
-        onLoginSuccess={(user) => {
+        onClose={() => {
+          setIsAuthOpen(false);
+          setPendingCartAction(null);
+        }}
+        onLoginSuccess={async (user) => {
           setCurrentUser(user);
-          // If the user had initiated checkout before logging in, resume directly to checkout
-          if (checkoutSummary) {
-            setIsCartOpen(false);
-            setIsCheckoutOpen(true);
+          setIsAuthOpen(false);
+
+          // Fetch authenticated user's cart from backend
+          try {
+            const serverCart = await fetchCart();
+            if (serverCart && Array.isArray(serverCart.items)) {
+              setCartItems(serverCart.items.map(item => ({
+                ...item,
+                cartItemId: item.id,
+                id: item.product_id || item.product,
+              })));
+            }
+          } catch (e) {}
+
+          // If customer initiated Add to Cart before login, fulfill it now
+          if (pendingCartAction?.product) {
+            const { product, pot, size, qty } = pendingCartAction;
+            setPendingCartAction(null);
+            await performAddToCart(product, pot, size, qty);
+          } else {
+            setPendingCartAction(null);
+            // If the user had initiated checkout before logging in, resume directly to checkout
+            if (checkoutSummary) {
+              setIsCartOpen(false);
+              setIsCheckoutOpen(true);
+            } else {
+              // Redirect the customer to their cart
+              setIsCartOpen(true);
+            }
           }
         }}
       />

@@ -1,6 +1,38 @@
 import { PRODUCTS as FALLBACK_PRODUCTS, CATEGORIES as FALLBACK_CATEGORIES } from '../data/products';
 
 const API_BASE = '/api';
+const AUTH_TOKEN_KEY = 'itmu_auth_token';
+
+/**
+ * JWT Bearer token helpers for persistent cross-origin & cross-tab authentication
+ */
+export function getAuthToken() {
+  if (typeof window === 'undefined') return null;
+  return localStorage.getItem(AUTH_TOKEN_KEY) || null;
+}
+
+export function setAuthToken(token) {
+  if (typeof window === 'undefined') return;
+  if (token) {
+    localStorage.setItem(AUTH_TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(AUTH_TOKEN_KEY);
+  }
+}
+
+export function removeAuthToken() {
+  if (typeof window === 'undefined') return;
+  localStorage.removeItem(AUTH_TOKEN_KEY);
+}
+
+export function getAuthHeaders(headers = {}) {
+  const merged = { ...headers };
+  const token = getAuthToken();
+  if (token) {
+    merged['Authorization'] = `Bearer ${token}`;
+  }
+  return merged;
+}
 
 // Cross-tab broadcast channel for instantaneous zero-latency synchronization
 const syncChannel = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('ehaat_sync') : null;
@@ -171,6 +203,7 @@ export async function fetchUserOrders({ phone = '', email = '' } = {}) {
     if (email) params.append('email', email);
 
     const res = await fetch(`${API_BASE}/orders/?${params.toString()}`, {
+      headers: getAuthHeaders(),
       credentials: 'include'
     });
     if (!res.ok) throw new Error(`HTTP ${res.status}`);
@@ -188,7 +221,7 @@ export async function submitOrder(orderData) {
   try {
     const res = await fetch(`${API_BASE}/orders/`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: JSON.stringify(orderData)
     });
@@ -217,6 +250,7 @@ export async function submitOrder(orderData) {
 export async function fetchCart() {
   try {
     const res = await fetch(`${API_BASE}/cart/`, {
+      headers: getAuthHeaders(),
       credentials: 'include'
     });
     if (!res.ok) return null;
@@ -228,13 +262,18 @@ export async function fetchCart() {
   }
 }
 
-export async function addToCart(productId, quantity = 1) {
+export async function addToCart(productId, quantity = 1, potOption = null) {
   try {
+    const payload = { product_id: productId, quantity };
+    if (potOption) {
+      payload.pot_option = typeof potOption === 'object' ? (potOption.name || 'With Pot') : potOption;
+      payload.has_pot = typeof potOption === 'object' ? potOption.type !== 'without_pot' : !String(potOption).toLowerCase().includes('without');
+    }
     const res = await fetch(`${API_BASE}/cart/items/`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
-      body: JSON.stringify({ product_id: productId, quantity })
+      body: JSON.stringify(payload)
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
@@ -247,11 +286,32 @@ export async function addToCart(productId, quantity = 1) {
   }
 }
 
+export async function uploadProductImage(file) {
+  try {
+    const formData = new FormData();
+    formData.append('image', file);
+
+    const res = await fetch(`${API_BASE}/upload/`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include',
+      body: formData,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return { status: 'error', message: data.message || `Upload failed (HTTP ${res.status})` };
+    }
+    return data;
+  } catch (err) {
+    return { status: 'error', message: err.message || 'Network error during image upload.' };
+  }
+}
+
 export async function updateCartItemQuantity(itemId, quantity) {
   try {
     const res = await fetch(`${API_BASE}/cart/items/${itemId}/`, {
       method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: JSON.stringify({ quantity })
     });
@@ -270,6 +330,7 @@ export async function removeCartItem(itemId) {
   try {
     const res = await fetch(`${API_BASE}/cart/items/${itemId}/`, {
       method: 'DELETE',
+      headers: getAuthHeaders(),
       credentials: 'include'
     });
     const data = await res.json().catch(() => ({}));
@@ -287,6 +348,7 @@ export async function clearCart() {
   try {
     const res = await fetch(`${API_BASE}/cart/clear/`, {
       method: 'POST',
+      headers: getAuthHeaders(),
       credentials: 'include'
     });
     const data = await res.json().catch(() => ({}));
@@ -310,6 +372,7 @@ export async function registerUser({ first_name, email, password, phone_number, 
     const res = await fetch(`${API_BASE}/auth/register/`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
       body: JSON.stringify({ first_name, email, password, phone_number, username }),
     });
     const data = await res.json().catch(() => ({}));
@@ -318,6 +381,9 @@ export async function registerUser({ first_name, email, password, phone_number, 
         status: 'error',
         message: data.message || `Registration failed (HTTP ${res.status}).`
       };
+    }
+    if (data.token || data.access) {
+      setAuthToken(data.token || data.access);
     }
     return data;
   } catch (err) {
@@ -337,6 +403,7 @@ export async function loginUser({ identifier, username, email, password }) {
     const res = await fetch(`${API_BASE}/auth/login/`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
       body: JSON.stringify({
         identifier: identifier || username || email,
         password
@@ -348,6 +415,9 @@ export async function loginUser({ identifier, username, email, password }) {
         status: 'error',
         message: data.message || 'Invalid credentials. Please verify your email/username and password.'
       };
+    }
+    if (data.token || data.access) {
+      setAuthToken(data.token || data.access);
     }
     return data;
   } catch (err) {
@@ -367,6 +437,7 @@ export async function forgotPassword({ email }) {
     const res = await fetch(`${API_BASE}/auth/forgot-password/`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
       body: JSON.stringify({ email }),
     });
     const data = await res.json().catch(() => ({}));
@@ -394,6 +465,7 @@ export async function resetPassword({ email, code, new_password }) {
     const res = await fetch(`${API_BASE}/auth/reset-password/`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
       body: JSON.stringify({ email, code, new_password }),
     });
     const data = await res.json().catch(() => ({}));
@@ -417,7 +489,12 @@ export async function resetPassword({ email, code, new_password }) {
  */
 export async function logoutUser() {
   try {
-    const res = await fetch(`${API_BASE}/auth/logout/`, { method: 'POST' });
+    removeAuthToken();
+    const res = await fetch(`${API_BASE}/auth/logout/`, {
+      method: 'POST',
+      headers: getAuthHeaders(),
+      credentials: 'include'
+    });
     return await res.json().catch(() => ({ status: 'success' }));
   } catch {
     return { status: 'success' };
@@ -425,11 +502,14 @@ export async function logoutUser() {
 }
 
 /**
- * Get the currently authenticated user (session-based).
+ * Get the currently authenticated user (session-based or JWT Bearer).
  */
 export async function fetchCurrentUser() {
   try {
-    const res = await fetch(`${API_BASE}/auth/me/`);
+    const res = await fetch(`${API_BASE}/auth/me/`, {
+      headers: getAuthHeaders(),
+      credentials: 'include'
+    });
     if (!res.ok) return null;
     const data = await res.json();
     return data.user || null;
@@ -446,6 +526,7 @@ export async function sendOtp({ phone_number }) {
     const res = await fetch(`${API_BASE}/auth/send-otp/`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
       body: JSON.stringify({ phone_number }),
     });
     return await res.json().catch(() => ({}));
@@ -459,6 +540,7 @@ export async function verifyOtp({ phone_number, otp, name }) {
     const res = await fetch(`${API_BASE}/auth/verify-otp/`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
       body: JSON.stringify({ phone_number, otp, name }),
     });
     return await res.json().catch(() => ({}));
@@ -489,6 +571,9 @@ export async function adminLogin({ email, password }) {
           : 'Invalid administrator email or password.')
       };
     }
+    if (data.token || data.access) {
+      setAuthToken(data.token || data.access);
+    }
     return data;
   } catch (err) {
     return {
@@ -505,6 +590,7 @@ export async function adminLogin({ email, password }) {
 export async function adminVerifySession() {
   try {
     const res = await fetch(`${API_BASE}/auth/admin/verify/`, {
+      headers: getAuthHeaders(),
       credentials: 'include',
     });
     if (!res.ok) {
@@ -512,7 +598,12 @@ export async function adminVerifySession() {
       return { authorized: false, code: data.code || 'UNAUTHENTICATED', message: data.message };
     }
     const data = await res.json();
-    return data;
+    return {
+      authorized: true,
+      status: 'success',
+      ...data,
+      user: data.user
+    };
   } catch {
     return { authorized: false, code: 'NETWORK_ERROR' };
   }
@@ -525,6 +616,7 @@ export async function adminVerifySession() {
 export async function fetchAdminDashboardStats(range = '7d') {
   try {
     const res = await fetch(`${API_BASE}/auth/admin/dashboard-stats/?range=${encodeURIComponent(range)}`, {
+      headers: getAuthHeaders(),
       credentials: 'include',
     });
     const data = await res.json().catch(() => ({}));
@@ -558,6 +650,7 @@ export async function fetchAdminProducts({ category = 'all', inStock = 'all', ta
     if (sort) params.append('sort', sort);
 
     const res = await fetch(`${API_BASE}/products/?${params.toString()}`, {
+      headers: getAuthHeaders(),
       credentials: 'include',
     });
     const data = await res.json().catch(() => ({}));
@@ -584,6 +677,7 @@ export async function fetchAdminProducts({ category = 'all', inStock = 'all', ta
 export async function fetchProductDetail(id) {
   try {
     const res = await fetch(`${API_BASE}/products/${id}/`, {
+      headers: getAuthHeaders(),
       credentials: 'include',
     });
     const data = await res.json().catch(() => ({}));
@@ -609,16 +703,17 @@ export async function createProduct(productData) {
   try {
     const res = await fetch(`${API_BASE}/products/`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: JSON.stringify(productData),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      const errorMsg = data.message || data.detail || data.error || (typeof data === 'string' ? data : null) || (data.errors ? Object.values(data.errors).flat().join(', ') : null) || `Failed to create product (HTTP ${res.status}).`;
       return {
         status: 'error',
         code: data.code || `HTTP_${res.status}`,
-        message: data.message || 'Failed to create product.'
+        message: errorMsg
       };
     }
     notifyDataChanged();
@@ -639,16 +734,17 @@ export async function updateProduct(id, productData) {
   try {
     const res = await fetch(`${API_BASE}/products/${id}/`, {
       method: 'POST', // Django handles POST/PUT with @csrf_exempt
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: JSON.stringify(productData),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok) {
+      const errorMsg = data.message || data.detail || data.error || (typeof data === 'string' ? data : null) || (data.errors ? Object.values(data.errors).flat().join(', ') : null) || `Failed to update product (HTTP ${res.status}).`;
       return {
         status: 'error',
         code: data.code || `HTTP_${res.status}`,
-        message: data.message || 'Failed to update product.'
+        message: errorMsg
       };
     }
     notifyDataChanged();
@@ -669,6 +765,7 @@ export async function deleteProduct(id) {
   try {
     const res = await fetch(`${API_BASE}/products/${id}/`, {
       method: 'DELETE',
+      headers: getAuthHeaders(),
       credentials: 'include',
     });
     const data = await res.json().catch(() => ({}));
@@ -697,7 +794,7 @@ export async function toggleProductStock(id, inStock = null) {
   try {
     const res = await fetch(`${API_BASE}/products/${id}/toggle-stock/`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: inStock !== null ? JSON.stringify({ in_stock: inStock }) : undefined,
     });
@@ -726,6 +823,7 @@ export async function toggleProductStock(id, inStock = null) {
 export async function fetchAdminCategories() {
   try {
     const res = await fetch(`${API_BASE}/categories/`, {
+      headers: getAuthHeaders(),
       credentials: 'include',
     });
     const data = await res.json().catch(() => ({}));
@@ -751,7 +849,7 @@ export async function createCategory({ name, description }) {
   try {
     const res = await fetch(`${API_BASE}/categories/`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: JSON.stringify({ name, description }),
     });
@@ -781,7 +879,7 @@ export async function updateCategory(id, { name, description }) {
   try {
     const res = await fetch(`${API_BASE}/categories/${id}/`, {
       method: 'POST', // Django handles POST/PUT/PATCH with csrf_exempt
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: JSON.stringify({ name, description }),
     });
@@ -811,6 +909,7 @@ export async function deleteCategory(id) {
   try {
     const res = await fetch(`${API_BASE}/categories/${id}/`, {
       method: 'DELETE',
+      headers: getAuthHeaders(),
       credentials: 'include',
     });
     const data = await res.json().catch(() => ({}));
@@ -838,6 +937,7 @@ export async function deleteCategory(id) {
 export async function fetchInventorySummary() {
   try {
     const res = await fetch(`${API_BASE}/inventory/summary/`, {
+      headers: getAuthHeaders(),
       credentials: 'include',
     });
     const data = await res.json().catch(() => ({}));
@@ -865,7 +965,7 @@ export async function updateInventoryStock(id, payload = {}) {
   try {
     const res = await fetch(`${API_BASE}/inventory/${id}/update-stock/`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: JSON.stringify(payload),
     });
@@ -896,7 +996,7 @@ export async function batchRestockInventory(payload = {}) {
   try {
     const res = await fetch(`${API_BASE}/inventory/batch-restock/`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: JSON.stringify(payload),
     });
@@ -930,6 +1030,7 @@ export async function fetchAdminOrders({ status = 'all', search = '', sort = '-c
     if (sort) params.append('sort', sort);
 
     const res = await fetch(`${API_BASE}/admin/orders/?${params.toString()}`, {
+      headers: getAuthHeaders(),
       credentials: 'include'
     });
     const data = await res.json().catch(() => ({}));
@@ -956,6 +1057,7 @@ export async function fetchAdminOrders({ status = 'all', search = '', sort = '-c
 export async function fetchAdminOrderDetail(id) {
   try {
     const res = await fetch(`${API_BASE}/admin/orders/${id}/`, {
+      headers: getAuthHeaders(),
       credentials: 'include'
     });
     const data = await res.json().catch(() => ({}));
@@ -983,7 +1085,7 @@ export async function updateAdminOrderStatus(id, payload = {}) {
   try {
     const res = await fetch(`${API_BASE}/admin/orders/${id}/update-status/`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: JSON.stringify(payload)
     });
@@ -1006,6 +1108,35 @@ export async function updateAdminOrderStatus(id, payload = {}) {
 }
 
 /**
+ * Permanently delete an order and its line items (Admin only).
+ */
+export async function deleteAdminOrder(id) {
+  try {
+    const res = await fetch(`${API_BASE}/admin/orders/${id}/delete/`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+      credentials: 'include'
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        status: 'error',
+        code: data.code || `HTTP_${res.status}`,
+        message: data.message || 'Failed to delete order.'
+      };
+    }
+    notifyDataChanged();
+    return data;
+  } catch (err) {
+    return {
+      status: 'error',
+      code: 'NETWORK_ERROR',
+      message: 'Network error deleting order.'
+    };
+  }
+}
+
+/**
  * Fetch registered customer accounts with metrics and search filters.
  */
 export async function fetchAdminCustomers({ search = '', status = 'all', sort = '-date_joined' } = {}) {
@@ -1016,6 +1147,7 @@ export async function fetchAdminCustomers({ search = '', status = 'all', sort = 
     if (sort) params.append('sort', sort);
 
     const res = await fetch(`${API_BASE}/admin/customers/?${params.toString()}`, {
+      headers: getAuthHeaders(),
       credentials: 'include'
     });
     const data = await res.json().catch(() => ({}));
@@ -1042,6 +1174,7 @@ export async function fetchAdminCustomers({ search = '', status = 'all', sort = 
 export async function fetchAdminCustomerDetail(id) {
   try {
     const res = await fetch(`${API_BASE}/admin/customers/${id}/`, {
+      headers: getAuthHeaders(),
       credentials: 'include'
     });
     const data = await res.json().catch(() => ({}));
@@ -1069,6 +1202,7 @@ export async function toggleAdminCustomerStatus(id) {
   try {
     const res = await fetch(`${API_BASE}/admin/customers/${id}/toggle-status/`, {
       method: 'POST',
+      headers: getAuthHeaders(),
       credentials: 'include'
     });
     const data = await res.json().catch(() => ({}));
@@ -1096,7 +1230,7 @@ export async function createAdminCustomer(payload = {}) {
   try {
     const res = await fetch(`${API_BASE}/admin/customers/create/`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: JSON.stringify(payload)
     });
@@ -1114,6 +1248,35 @@ export async function createAdminCustomer(payload = {}) {
       status: 'error',
       code: 'NETWORK_ERROR',
       message: 'Network error creating customer.'
+    };
+  }
+}
+
+/**
+ * Permanently delete a customer account (Admin only).
+ */
+export async function deleteAdminCustomer(id) {
+  try {
+    const res = await fetch(`${API_BASE}/admin/customers/${id}/delete/`, {
+      method: 'DELETE',
+      headers: getAuthHeaders(),
+      credentials: 'include'
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        status: 'error',
+        code: data.code || `HTTP_${res.status}`,
+        message: data.message || 'Failed to delete customer account.'
+      };
+    }
+    notifyDataChanged();
+    return data;
+  } catch (err) {
+    return {
+      status: 'error',
+      code: 'NETWORK_ERROR',
+      message: 'Network error deleting customer account.'
     };
   }
 }

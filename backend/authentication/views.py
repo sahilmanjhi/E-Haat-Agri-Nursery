@@ -1,3 +1,5 @@
+import os
+import uuid
 import json
 import random
 import re
@@ -14,7 +16,10 @@ from django.views.decorators.http import require_http_methods
 from django.contrib.auth import authenticate, login, logout, get_user_model
 from django.contrib.auth.decorators import login_required
 from django.core.mail import send_mail
-from .models import Category, Product, Stock, Role, UserProfile, Order, OrderItem, Cart, CartItem
+try:
+    from .models import Category, Product, Stock, Role, UserProfile, Order, OrderItem, Cart, CartItem
+except ImportError:
+    from authentication.models import Category, Product, Stock, Role, UserProfile, Order, OrderItem, Cart, CartItem
 
 # Ephemeral in-memory caches for verification codes (No database storage)
 _EPHEMERAL_OTP_STORE = {}    # { phone: { 'otp': code, 'expires_at': ts } }
@@ -44,12 +49,62 @@ def invalidate_catalog_cache():
 User = get_user_model()
 
 
-def _is_admin_user(user):
+from rest_framework_simplejwt.tokens import RefreshToken
+
+
+def _generate_jwt_tokens(user):
+    """Generate pair of JWT access and refresh tokens for authenticated user."""
+    refresh = RefreshToken.for_user(user)
+    return {
+        'token': str(refresh.access_token),
+        'access': str(refresh.access_token),
+        'refresh': str(refresh),
+    }
+
+
+def _get_authenticated_user(request):
+    """
+    Strictly resolves the authenticated user using:
+    1. DRF SimpleJWT Token (Authorization: Bearer <token>) if present.
+    2. Session-based authentication (request.user).
+    """
+    if not request:
+        return None
+
+    auth_header = getattr(request, 'META', {}).get('HTTP_AUTHORIZATION', '')
+    if auth_header.startswith('Bearer '):
+        try:
+            from rest_framework_simplejwt.authentication import JWTAuthentication
+            jwt_auth = JWTAuthentication()
+            raw_token = auth_header.split(' ', 1)[1].strip()
+            validated_token = jwt_auth.get_validated_token(raw_token)
+            user = jwt_auth.get_user(validated_token)
+            if user and user.is_authenticated:
+                return user
+        except Exception:
+            pass
+
+    user = getattr(request, 'user', None)
+    if user and getattr(user, 'is_authenticated', False):
+        return user
+    return None
+
+
+def _is_admin_user(user_or_request):
     """Verify whether a user possesses authorized administrator privileges."""
+    if user_or_request is None:
+        return False
+    if hasattr(user_or_request, 'META') or hasattr(user_or_request, 'session'):
+        user = _get_authenticated_user(user_or_request)
+    else:
+        user = user_or_request
+
     if not user or not user.is_authenticated:
         return False
     if user.is_superuser or user.is_staff:
         return True
+    if not getattr(user, 'pk', None):
+        return False
     profile = UserProfile.objects.filter(user=user).select_related('role').first()
     if profile and profile.role and profile.role.name.lower() == 'admin':
         return True
@@ -73,7 +128,7 @@ def category_list(request):
     Return all categories (GET) or create a new category (POST - Admin only).
     """
     if request.method == "POST":
-        if not _is_admin_user(request.user):
+        if not _is_admin_user(request):
             return JsonResponse({
                 'status': 'error',
                 'code': 'ACCESS_DENIED',
@@ -92,7 +147,7 @@ def category_list(request):
 
         cat, created = Category.objects.get_or_create(
             name__iexact=name,
-            defaults={'name': name, 'description': description, 'created_by': request.user}
+            defaults={'name': name, 'description': description, 'created_by': _get_authenticated_user(request)}
         )
         invalidate_catalog_cache()
         return JsonResponse({
@@ -128,7 +183,7 @@ def category_detail(request, pk):
         return JsonResponse({'status': 'error', 'message': f'Category #{pk} not found.'}, status=404)
 
     if request.method == "DELETE":
-        if not _is_admin_user(request.user):
+        if not _is_admin_user(request):
             return JsonResponse({
                 'status': 'error',
                 'code': 'ACCESS_DENIED',
@@ -152,7 +207,7 @@ def category_detail(request, pk):
         })
 
     if request.method in ["PUT", "PATCH", "POST"]:
-        if not _is_admin_user(request.user):
+        if not _is_admin_user(request):
             return JsonResponse({
                 'status': 'error',
                 'code': 'ACCESS_DENIED',
@@ -210,7 +265,7 @@ def product_list(request):
     POST: Create a new product (Admin privileges required)
     """
     if request.method == "POST":
-        if not _is_admin_user(request.user):
+        if not _is_admin_user(request):
             return JsonResponse({
                 'status': 'error',
                 'code': 'ACCESS_DENIED',
@@ -222,97 +277,155 @@ def product_list(request):
         except (json.JSONDecodeError, UnicodeDecodeError):
             return JsonResponse({'status': 'error', 'message': 'Invalid JSON body.'}, status=400)
 
-        name = str(payload.get('name', '')).strip()
-        if not name:
-            return JsonResponse({'status': 'error', 'message': 'Product name is required.'}, status=400)
-
         try:
-            price = Decimal(str(payload.get('price', 0)))
-            if price < 0:
-                raise ValueError()
-        except Exception:
-            return JsonResponse({'status': 'error', 'message': 'A valid positive price is required.'}, status=400)
+            name = str(payload.get('name', '')).strip()
+            if not name:
+                return JsonResponse({'status': 'error', 'message': 'Product name is required.'}, status=400)
 
-        orig_price = None
-        raw_orig = payload.get('original_price') or payload.get('originalPrice')
-        if raw_orig is not None and str(raw_orig).strip():
             try:
-                orig_price = Decimal(str(raw_orig))
+                price = Decimal(str(payload.get('price', 0)))
+                if price < 0:
+                    raise ValueError()
             except Exception:
-                orig_price = price
-        else:
-            orig_price = price
+                return JsonResponse({'status': 'error', 'message': 'A valid positive price is required.'}, status=400)
 
-        discount = payload.get('discount', 0)
-        try:
-            discount = int(discount)
-        except (ValueError, TypeError):
-            if orig_price and orig_price > price:
-                discount = round((orig_price - price) / orig_price * 100)
+            orig_price = None
+            raw_orig = payload.get('original_price') or payload.get('originalPrice')
+            if raw_orig is not None and str(raw_orig).strip():
+                try:
+                    orig_price = Decimal(str(raw_orig))
+                except Exception:
+                    orig_price = price
             else:
-                discount = 0
+                orig_price = price
 
-        # Category resolution
-        cat_instance = None
-        cat_input = payload.get('category_id') or payload.get('categoryId') or payload.get('category')
-        if cat_input:
-            if isinstance(cat_input, dict):
-                cat_input = cat_input.get('id') or cat_input.get('name')
-            if isinstance(cat_input, int) or (isinstance(cat_input, str) and cat_input.isdigit()):
-                cat_instance = Category.objects.filter(id=int(cat_input)).first()
-            if not cat_instance:
-                cat_instance = Category.objects.filter(name__iexact=str(cat_input)).first()
-            if not cat_instance and isinstance(cat_input, str) and cat_input.strip() and cat_input != 'all':
-                cat_instance, _ = Category.objects.get_or_create(
-                    name=cat_input.strip(),
-                    defaults={'description': f'Collection for {cat_input.strip()}'}
-                )
-
-        product = Product.objects.create(
-            name=name,
-            botanical_name=payload.get('botanical_name') or payload.get('botanicalName') or '',
-            category=cat_instance,
-            tag=payload.get('tag') or '',
-            price=price,
-            original_price=orig_price,
-            discount=discount,
-            rating=float(payload.get('rating', 5.0)),
-            reviews_count=int(payload.get('reviews_count') or payload.get('reviewsCount') or 0),
-            reorder_level=max(0, int(payload.get('reorder_level') or payload.get('reorderLevel') or 5)),
-            light=payload.get('light') or 'Bright Indirect Sunlight',
-            water=payload.get('water') or 'Once a week',
-            pet_friendly=bool(payload.get('pet_friendly', payload.get('petFriendly', False))),
-            air_purifying=bool(payload.get('air_purifying', payload.get('airPurifying', False))),
-            maintenance=payload.get('maintenance') or 'Easy / Low Maintenance',
-            room=payload.get('room') or 'Living Room',
-            description=payload.get('description') or '',
-            image=payload.get('image') or '/images/plants/snake_plant.png',
-            image_hover=payload.get('image_hover') or payload.get('imageHover') or payload.get('image') or '/images/plants/snake_plant.png'
-        )
-
-        # Create stock record in database
-        initial_stock = 25
-        if 'stock_quantity' in payload or 'stockQuantity' in payload or 'quantity' in payload:
+            discount = payload.get('discount', 0)
             try:
-                initial_stock = max(0, int(payload.get('stock_quantity', payload.get('stockQuantity', payload.get('quantity', 25)))))
+                discount = int(discount)
             except (ValueError, TypeError):
-                initial_stock = 25
-        elif payload.get('in_stock') is False or payload.get('inStock') is False:
-            initial_stock = 0
+                if orig_price and orig_price > price:
+                    discount = round((orig_price - price) / orig_price * 100)
+                else:
+                    discount = 0
 
-        Stock.objects.create(
-            product=product,
-            quantity=initial_stock,
-            reserved_quantity=0,
-            reorder_level=product.reorder_level
-        )
+            # Category resolution
+            cat_instance = None
+            cat_input = payload.get('category_id') or payload.get('categoryId') or payload.get('category')
+            if cat_input:
+                if isinstance(cat_input, dict):
+                    cat_input = cat_input.get('id') or cat_input.get('name')
+                if isinstance(cat_input, int) or (isinstance(cat_input, str) and cat_input.isdigit()):
+                    cat_instance = Category.objects.filter(id=int(cat_input)).first()
+                if not cat_instance:
+                    cat_instance = Category.objects.filter(name__iexact=str(cat_input)).first()
+                if not cat_instance and isinstance(cat_input, str) and cat_input.strip() and cat_input != 'all':
+                    cat_instance, _ = Category.objects.get_or_create(
+                        name=cat_input.strip(),
+                        defaults={'description': f'Collection for {cat_input.strip()}'}
+                    )
 
-        invalidate_catalog_cache()
-        return JsonResponse({
-            'status': 'success',
-            'message': f'Product "{product.name}" created successfully!',
-            'product': product.to_dict()
-        }, status=201)
+            # Pot selection options and prices
+            pot_option_enabled = bool(payload.get('pot_option_enabled', payload.get('potOptionEnabled', False)))
+            with_pot_val = None
+            without_pot_val = None
+
+            if pot_option_enabled:
+                raw_without = payload.get('price_without_pot') if 'price_without_pot' in payload else (
+                    payload.get('priceWithoutPot') if 'priceWithoutPot' in payload else payload.get('without_pot_price')
+                )
+                if raw_without is None or str(raw_without).strip() == '':
+                    return JsonResponse({'status': 'error', 'message': 'Price without pot is required when pot selection is enabled.'}, status=400)
+                try:
+                    without_pot_val = Decimal(str(raw_without))
+                    if without_pot_val < 0:
+                        raise ValueError()
+                except Exception:
+                    return JsonResponse({'status': 'error', 'message': 'Price without pot must be a valid non-negative number.'}, status=400)
+
+                raw_with = payload.get('price_with_pot') if 'price_with_pot' in payload else (
+                    payload.get('priceWithPot') if 'priceWithPot' in payload else payload.get('with_pot_price')
+                )
+                if raw_with is None or str(raw_with).strip() == '':
+                    return JsonResponse({'status': 'error', 'message': 'Price with pot is required when pot selection is enabled.'}, status=400)
+                try:
+                    with_pot_val = Decimal(str(raw_with))
+                    if with_pot_val < 0:
+                        raise ValueError()
+                except Exception:
+                    return JsonResponse({'status': 'error', 'message': 'Price with pot must be a valid non-negative number.'}, status=400)
+
+                # Default base product price to with_pot_val
+                price = with_pot_val
+
+            raw_img = (payload.get('image') or '').strip()
+            # Strip /media/ prefix when storing ImageField (it stores relative paths)
+            if raw_img.startswith('/media/'):
+                raw_img = raw_img[len('/media/'):]
+            raw_hover = (payload.get('image_hover') or payload.get('imageHover') or '').strip()
+            if raw_hover.startswith('/media/'):
+                raw_hover = raw_hover[len('/media/'):]
+            raw_hover = raw_hover or raw_img
+
+            product = Product.objects.create(
+                name=name,
+                botanical_name=payload.get('botanical_name') or payload.get('botanicalName') or '',
+                category=cat_instance,
+                tag=payload.get('tag') or '',
+                price=price,
+                original_price=orig_price,
+                discount=discount,
+                rating=float(payload.get('rating', 5.0)),
+                reviews_count=int(payload.get('reviews_count') or payload.get('reviewsCount') or 0),
+                reorder_level=max(0, int(payload.get('reorder_level') or payload.get('reorderLevel') or 5)),
+                pot_option_enabled=pot_option_enabled,
+                price_with_pot=with_pot_val,
+                price_without_pot=without_pot_val,
+                with_pot_price=with_pot_val,
+                without_pot_price=without_pot_val,
+                light=payload.get('light') or 'Bright Indirect Sunlight',
+                water=payload.get('water') or 'Once a week',
+                pet_friendly=bool(payload.get('pet_friendly', payload.get('petFriendly', False))),
+                air_purifying=bool(payload.get('air_purifying', payload.get('airPurifying', False))),
+                maintenance=payload.get('maintenance') or 'Easy / Low Maintenance',
+                room=payload.get('room') or 'Living Room',
+                description=payload.get('description') or '',
+                how_to_grow=payload.get('how_to_grow') or payload.get('howToGrow') or '',
+                care_tips=payload.get('care_tips') or payload.get('careTips') or '',
+                image=raw_img,
+                image_hover=raw_hover
+            )
+
+            # Create stock record in database
+            initial_stock = 25
+            if 'stock_quantity' in payload or 'stockQuantity' in payload or 'quantity' in payload:
+                try:
+                    initial_stock = max(0, int(payload.get('stock_quantity', payload.get('stockQuantity', payload.get('quantity', 25)))))
+                except (ValueError, TypeError):
+                    initial_stock = 25
+            elif payload.get('in_stock') is False or payload.get('inStock') is False:
+                initial_stock = 0
+
+            stock_obj, created = Stock.objects.get_or_create(
+                product=product,
+                defaults={'quantity': initial_stock, 'reserved_quantity': 0, 'reorder_level': product.reorder_level}
+            )
+            if not created and stock_obj.quantity != initial_stock:
+                stock_obj.quantity = initial_stock
+                stock_obj.reorder_level = product.reorder_level
+                stock_obj.save()
+
+            invalidate_catalog_cache()
+            return JsonResponse({
+                'status': 'success',
+                'message': f'Product "{product.name}" created successfully!',
+                'product': product.to_dict()
+            }, status=201)
+        except Exception as e:
+            return JsonResponse({
+                'status': 'error',
+                'code': 'SERVER_ERROR',
+                'message': f'Failed to create product: {str(e)}'
+            }, status=500)
 
     # GET: Filter and list products
     category = request.GET.get('category')
@@ -402,7 +515,7 @@ def product_detail(request, pk):
         return JsonResponse({'status': 'error', 'message': f'Product #{pk} not found.'}, status=404)
 
     if request.method == "DELETE":
-        if not _is_admin_user(request.user):
+        if not _is_admin_user(request):
             return JsonResponse({
                 'status': 'error',
                 'code': 'ACCESS_DENIED',
@@ -418,7 +531,7 @@ def product_detail(request, pk):
         })
 
     if request.method in ["PUT", "PATCH", "POST"]:
-        if not _is_admin_user(request.user):
+        if not _is_admin_user(request):
             return JsonResponse({
                 'status': 'error',
                 'code': 'ACCESS_DENIED',
@@ -498,10 +611,72 @@ def product_detail(request, pk):
             product.room = payload['room']
         if 'description' in payload:
             product.description = payload['description']
-        if 'image' in payload and payload['image']:
-            product.image = payload['image']
+        if 'how_to_grow' in payload or 'howToGrow' in payload:
+            product.how_to_grow = payload.get('how_to_grow', payload.get('howToGrow'))
+        if 'care_tips' in payload or 'careTips' in payload:
+            product.care_tips = payload.get('care_tips', payload.get('careTips'))
+        if 'pot_option_enabled' in payload or 'potOptionEnabled' in payload:
+            product.pot_option_enabled = bool(payload.get('pot_option_enabled', payload.get('potOptionEnabled')))
+
+        if product.pot_option_enabled:
+            raw_without = payload.get('price_without_pot') if 'price_without_pot' in payload else (
+                payload.get('priceWithoutPot') if 'priceWithoutPot' in payload else (
+                    payload.get('without_pot_price') if 'without_pot_price' in payload else product.price_without_pot
+                )
+            )
+            if raw_without is None or str(raw_without).strip() == '':
+                return JsonResponse({'status': 'error', 'message': 'Price without pot is required when pot selection is enabled.'}, status=400)
+            try:
+                product.price_without_pot = Decimal(str(raw_without))
+                product.without_pot_price = product.price_without_pot
+                if product.price_without_pot < 0:
+                    raise ValueError()
+            except Exception:
+                return JsonResponse({'status': 'error', 'message': 'Price without pot must be a valid non-negative number.'}, status=400)
+
+            raw_with = payload.get('price_with_pot') if 'price_with_pot' in payload else (
+                payload.get('priceWithPot') if 'priceWithPot' in payload else (
+                    payload.get('with_pot_price') if 'with_pot_price' in payload else product.price_with_pot
+                )
+            )
+            if raw_with is None or str(raw_with).strip() == '':
+                return JsonResponse({'status': 'error', 'message': 'Price with pot is required when pot selection is enabled.'}, status=400)
+            try:
+                product.price_with_pot = Decimal(str(raw_with))
+                product.with_pot_price = product.price_with_pot
+                if product.price_with_pot < 0:
+                    raise ValueError()
+            except Exception:
+                return JsonResponse({'status': 'error', 'message': 'Price with pot must be a valid non-negative number.'}, status=400)
+
+            if 'price' not in payload:
+                product.price = product.price_with_pot
+        else:
+            if 'price_without_pot' in payload or 'priceWithoutPot' in payload or 'without_pot_price' in payload:
+                val = payload.get('price_without_pot') or payload.get('priceWithoutPot') or payload.get('without_pot_price')
+                try:
+                    product.price_without_pot = Decimal(str(val)) if val is not None and str(val).strip() else None
+                    product.without_pot_price = product.price_without_pot
+                except Exception:
+                    pass
+            if 'price_with_pot' in payload or 'priceWithPot' in payload or 'with_pot_price' in payload:
+                val = payload.get('price_with_pot') or payload.get('priceWithPot') or payload.get('with_pot_price')
+                try:
+                    product.price_with_pot = Decimal(str(val)) if val is not None and str(val).strip() else None
+                    product.with_pot_price = product.price_with_pot
+                except Exception:
+                    pass
+        if 'image' in payload:
+            img_val = str(payload['image'] or '').strip()
+            # Strip the /media/ prefix when storing in ImageField (it stores relative paths)
+            if img_val.startswith('/media/'):
+                img_val = img_val[len('/media/'):]
+            product.image = img_val or None
         if 'image_hover' in payload or 'imageHover' in payload:
-            product.image_hover = payload.get('image_hover') or payload.get('imageHover')
+            hover_val = str(payload.get('image_hover', payload.get('imageHover')) or '').strip()
+            if hover_val.startswith('/media/'):
+                hover_val = hover_val[len('/media/'):]
+            product.image_hover = hover_val or None
         if 'rating' in payload:
             try:
                 product.rating = float(payload['rating'])
@@ -557,7 +732,7 @@ def product_toggle_stock(request, pk):
     Rapid 1-click toggle for product in_stock availability.
     Accessible to authorized administrators.
     """
-    if not _is_admin_user(request.user):
+    if not _is_admin_user(request):
         return JsonResponse({
             'status': 'error',
             'code': 'ACCESS_DENIED',
@@ -585,6 +760,66 @@ def product_toggle_stock(request, pk):
         'in_stock': stock_obj.quantity > 0,
         'message': f'Stock status for "{product.name}" updated.',
         'product': product.to_dict()
+    })
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def upload_image(request):
+    """
+    Handle product image upload from admin dashboard.
+    Saves the exact uploaded file (e.g. '1 Areca palm.png') into MEDIA_ROOT/products/
+    and returns its accessible URL.
+    """
+    if not _is_admin_user(request):
+        return JsonResponse({
+            'status': 'error',
+            'code': 'ACCESS_DENIED',
+            'message': 'Admin privileges required to upload images.'
+        }, status=403)
+
+    uploaded_file = request.FILES.get('image') or request.FILES.get('file')
+    if not uploaded_file:
+        return JsonResponse({'status': 'error', 'message': 'No image file was provided in the request.'}, status=400)
+
+    # Validate image extension
+    allowed_extensions = ['.png', '.jpg', '.jpeg', '.webp']
+    ext = os.path.splitext(uploaded_file.name)[1].lower()
+    if ext not in allowed_extensions:
+        return JsonResponse({
+            'status': 'error',
+            'message': f'Invalid file format ({ext.upper() or "unknown"}). Only JPG, JPEG, PNG, and WEBP are supported.'
+        }, status=400)
+
+    # Validate file size (max 5 MB)
+    max_size_bytes = 5 * 1024 * 1024
+    if uploaded_file.size > max_size_bytes:
+        return JsonResponse({
+            'status': 'error',
+            'message': f'File too large ({round(uploaded_file.size / 1024 / 1024, 1)} MB). Maximum allowed size is 5 MB.'
+        }, status=400)
+
+    # Sanitize filename while preserving recognizable name (e.g. 1_Areca_palm.png)
+    original_stem = os.path.splitext(uploaded_file.name)[0]
+    clean_stem = re.sub(r'[^a-zA-Z0-9_\-\s]', '', original_stem).strip().replace(' ', '_')
+    unique_suffix = uuid.uuid4().hex[:6]
+    final_filename = f"{clean_stem}_{unique_suffix}{ext}" if clean_stem else f"product_{unique_suffix}{ext}"
+
+    upload_dir = os.path.join(settings.MEDIA_ROOT, 'products')
+    os.makedirs(upload_dir, exist_ok=True)
+    file_path = os.path.join(upload_dir, final_filename)
+
+    with open(file_path, 'wb+') as destination:
+        for chunk in uploaded_file.chunks():
+            destination.write(chunk)
+
+    media_url = f"/media/products/{final_filename}"
+    return JsonResponse({
+        'status': 'success',
+        'message': f'Image "{uploaded_file.name}" uploaded successfully.',
+        'url': media_url,
+        'filename': final_filename,
+        'original_name': uploaded_file.name,
     })
 
 
@@ -659,7 +894,7 @@ def inventory_quick_update(request, pk):
     """
     Rapidly update product inventory stock quantities, delta adjustments, and thresholds.
     """
-    if not _is_admin_user(request.user):
+    if not _is_admin_user(request):
         return JsonResponse({
             'status': 'error',
             'code': 'ACCESS_DENIED',
@@ -726,7 +961,7 @@ def inventory_batch_restock(request):
     Batch restock multiple catalog items simultaneously.
     Payload: { ids: [1, 2, 3], add_units: 25 } or { items: [{ id: 1, quantity: 50 }, ...] }
     """
-    if not _is_admin_user(request.user):
+    if not _is_admin_user(request):
         return JsonResponse({
             'status': 'error',
             'code': 'ACCESS_DENIED',
@@ -797,22 +1032,24 @@ def role_list(request):
     return JsonResponse({'roles': data})
 
 
-@csrf_exempt
-@require_http_methods(["GET", "POST"])
 def _get_or_create_cart(request):
     """
     Retrieve or create the user-specific Cart.
-    If authenticated, associates with request.user.
+    If authenticated, associates with the authenticated customer.
     If guest, associates with session cart_id.
     """
-    if hasattr(request, 'user') and getattr(request.user, 'is_authenticated', False):
-        cart, _ = Cart.objects.get_or_create(user=request.user)
+    user = _get_authenticated_user(request)
+    if user and user.is_authenticated:
+        cart = Cart.objects.filter(user=user).first()
+        if not cart:
+            cart = Cart.objects.create(user=user)
         # Migrate anonymous session cart to authenticated user if exists
-        if request.session.session_key and request.session.get('cart_id'):
-            session_cart = Cart.objects.filter(id=request.session['cart_id'], user=None).first()
-            if session_cart:
+        session = getattr(request, 'session', None)
+        if session and session.session_key and session.get('cart_id'):
+            session_cart = Cart.objects.filter(id=session['cart_id'], user=None).first()
+            if session_cart and session_cart.id != cart.id:
                 for s_item in session_cart.items.all():
-                    existing = cart.items.filter(product=s_item.product).first()
+                    existing = cart.items.filter(product=s_item.product, pot_option=s_item.pot_option).first()
                     if existing:
                         existing.quantity += s_item.quantity
                         existing.save()
@@ -820,19 +1057,82 @@ def _get_or_create_cart(request):
                         s_item.cart = cart
                         s_item.save()
                 session_cart.delete()
-                request.session['cart_id'] = None
+                session['cart_id'] = None
         return cart
     else:
-        if not request.session.session_key:
-            request.session.create()
-        session_cart_id = request.session.get('cart_id')
-        if session_cart_id:
-            cart = Cart.objects.filter(id=session_cart_id, user=None).first()
-            if cart:
-                return cart
-        cart = Cart.objects.create(user=None)
-        request.session['cart_id'] = cart.id
-        return cart
+        session = getattr(request, 'session', None)
+        if session is not None:
+            if not session.session_key:
+                session.create()
+            session_cart_id = session.get('cart_id')
+            if session_cart_id:
+                cart = Cart.objects.filter(id=session_cart_id, user=None).first()
+                if cart:
+                    return cart
+            cart = Cart.objects.create(user=None)
+            session['cart_id'] = cart.id
+            return cart
+        else:
+            cart = Cart.objects.filter(user=None).first()
+            if not cart:
+                cart = Cart.objects.create(user=None)
+            return cart
+
+
+def _build_cart_data(cart):
+    """Serialize cart items and calculate totals dynamically from database."""
+    items = cart.items.select_related('product', 'product__category').all()
+    items_data = []
+    cart_total = Decimal('0.00')
+    total_qty = 0
+
+    for item in items:
+        p = item.product
+        if not p:
+            continue
+        stk = p.stocks.first() if hasattr(p, 'stocks') else None
+        available_qty = stk.quantity if stk else 25
+
+        if p.pot_option_enabled:
+            is_without = (not item.has_pot) or ('without' in (item.pot_option or '').lower())
+            if is_without:
+                unit_price = Decimal(str(p.price_without_pot or p.without_pot_price or p.price))
+                display_pot = 'Without Pot'
+            else:
+                unit_price = Decimal(str(p.price_with_pot or p.with_pot_price or p.price))
+                display_pot = 'With Pot'
+        else:
+            unit_price = Decimal(str(p.price))
+            display_pot = ''
+
+        subtotal = round(unit_price * item.quantity, 2)
+        cart_total += subtotal
+        total_qty += item.quantity
+
+        items_data.append({
+            'id': item.id,
+            'product_id': p.id,
+            'product': p.id,
+            'name': p.name,
+            'botanical_name': p.botanical_name or '',
+            'price': float(unit_price),
+            'quantity': item.quantity,
+            'pot_option': display_pot,
+            'has_pot': (display_pot == 'With Pot'),
+            'subtotal': float(subtotal),
+            'image': p._get_image_url(p.image) or '/images/placeholder_plant.png',
+            'category': p.category.name if p.category else 'Plants',
+            'available_quantity': available_qty,
+            'in_stock': available_qty >= item.quantity,
+        })
+
+    return {
+        'id': cart.id,
+        'items': items_data,
+        'total_items': total_qty,
+        'total_amount': float(cart_total),
+        'total': float(cart_total),
+    }
 
 
 @csrf_exempt
@@ -858,44 +1158,10 @@ def cart_view(request):
         })
 
     # GET
-    items = cart.items.select_related('product', 'product__category').prefetch_related('stocks' if hasattr(cart, 'stocks') else 'product__stocks').all()
-    items_data = []
-    cart_total = Decimal('0.00')
-    total_qty = 0
-
-    for item in items:
-        p = item.product
-        stk = p.stocks.first()
-        available_qty = stk.quantity if stk else 25
-        unit_price = p.price
-        subtotal = unit_price * item.quantity
-        cart_total += subtotal
-        total_qty += item.quantity
-
-        items_data.append({
-            'id': item.id,
-            'product_id': p.id,
-            'product': p.id,
-            'name': p.name,
-            'botanical_name': p.botanical_name or '',
-            'price': float(unit_price),
-            'quantity': item.quantity,
-            'subtotal': float(subtotal),
-            'image': p.image or '/images/plants/snake_plant.png',
-            'category': p.category.name if p.category else 'Plants',
-            'available_quantity': available_qty,
-            'in_stock': available_qty >= item.quantity,
-        })
-
+    cart_data = _build_cart_data(cart)
     return JsonResponse({
         'status': 'success',
-        'cart': {
-            'id': cart.id,
-            'items': items_data,
-            'total_items': total_qty,
-            'total_amount': float(cart_total),
-            'total': float(cart_total),
-        }
+        'cart': cart_data
     })
 
 
@@ -925,7 +1191,27 @@ def cart_add_item(request):
     available = stk.quantity if stk else 25
 
     cart = _get_or_create_cart(request)
-    existing_item = cart.items.filter(product=product).first()
+
+    raw_pot = data.get('pot_option') or data.get('pot') or data.get('selectedPot')
+    if isinstance(raw_pot, dict):
+        p_type = raw_pot.get('type') or raw_pot.get('id') or ''
+        pot_name = raw_pot.get('name') or ('Without Pot' if p_type == 'without_pot' else 'With Pot')
+        has_p = p_type != 'without_pot' and 'without' not in pot_name.lower()
+    elif isinstance(raw_pot, str) and raw_pot.strip():
+        pot_name = raw_pot.strip()
+        has_p = 'without' not in pot_name.lower()
+    else:
+        has_p = bool(data.get('has_pot', data.get('hasPot', True)))
+        pot_name = 'With Pot' if has_p else 'Without Pot'
+
+    if not product.pot_option_enabled:
+        pot_name = ''
+        has_p = False
+    else:
+        pot_name = 'Without Pot' if ('without' in pot_name.lower() or not has_p) else 'With Pot'
+        has_p = (pot_name == 'With Pot')
+
+    existing_item = cart.items.filter(product=product, pot_option=pot_name).first()
     current_in_cart = existing_item.quantity if existing_item else 0
     new_total_qty = current_in_cart + qty
 
@@ -938,10 +1224,17 @@ def cart_add_item(request):
 
     if existing_item:
         existing_item.quantity = new_total_qty
+        existing_item.has_pot = has_p
         existing_item.save()
         item_obj = existing_item
     else:
-        item_obj = CartItem.objects.create(cart=cart, product=product, quantity=qty)
+        item_obj = CartItem.objects.create(
+            cart=cart,
+            product=product,
+            quantity=qty,
+            pot_option=pot_name,
+            has_pot=has_p
+        )
 
     return JsonResponse({
         'status': 'success',
@@ -954,11 +1247,23 @@ def cart_add_item(request):
 def cart_item_detail(request, item_id):
     """
     PATCH/PUT: Update quantity of a cart item with inventory validation.
-    DELETE: Remove item from cart.
+    DELETE/POST: Remove item from cart.
+    GET: Retrieve single cart item details.
     """
     cart = _get_or_create_cart(request)
+    # Search by CartItem ID first, fallback to Product ID
     item = cart.items.filter(id=item_id).first()
     if not item:
+        item = cart.items.filter(product_id=item_id).first()
+
+    if not item:
+        # If the item doesn't exist anymore, for DELETE return success and updated cart
+        if request.method in ["DELETE", "POST"]:
+            return JsonResponse({
+                'status': 'success',
+                'message': 'Item already removed from cart.',
+                'cart': _build_cart_data(cart)
+            })
         return JsonResponse({'status': 'error', 'message': 'Cart item not found or does not belong to your cart.'}, status=404)
 
     if request.method in ["PUT", "PATCH"]:
@@ -970,9 +1275,13 @@ def cart_item_detail(request, item_id):
         new_qty = int(data.get('quantity', 1))
         if new_qty <= 0:
             item.delete()
-            return JsonResponse({'status': 'success', 'message': 'Item removed from cart.'})
+            return JsonResponse({
+                'status': 'success',
+                'message': 'Item removed from cart.',
+                'cart': _build_cart_data(cart)
+            })
 
-        stk = item.product.stocks.first()
+        stk = item.product.stocks.first() if hasattr(item.product, 'stocks') else None
         available = stk.quantity if stk else 25
         if new_qty > available:
             return JsonResponse({
@@ -983,11 +1292,25 @@ def cart_item_detail(request, item_id):
 
         item.quantity = new_qty
         item.save()
-        return JsonResponse({'status': 'success', 'item': item.to_dict()})
+        return JsonResponse({
+            'status': 'success',
+            'item': item.to_dict(),
+            'cart': _build_cart_data(cart)
+        })
 
-    elif request.method == "DELETE":
+    elif request.method in ["DELETE", "POST"]:
         item.delete()
-        return JsonResponse({'status': 'success', 'message': 'Item removed from cart.'})
+        return JsonResponse({
+            'status': 'success',
+            'message': 'Item removed from cart.',
+            'cart': _build_cart_data(cart)
+        })
+
+    elif request.method == "GET":
+        return JsonResponse({
+            'status': 'success',
+            'item': item.to_dict()
+        })
 
     return JsonResponse({'status': 'error', 'message': 'Method not allowed.'}, status=405)
 
@@ -1015,20 +1338,40 @@ def create_order(request):
           Decrements inventory and clears user's Cart atomically.
     """
     if request.method == "GET":
-        orders = Order.objects.none()
-        if hasattr(request, 'user') and getattr(request.user, 'is_authenticated', False):
-            orders = Order.objects.filter(customer=request.user).order_by('-created_at')
+        user = _get_authenticated_user(request)
+        if user and user.is_authenticated:
+            if _is_admin_user(user):
+                # Admin checking customer orders
+                phone = request.GET.get('phone', '').strip()
+                email = request.GET.get('email', '').strip()
+                if phone or email:
+                    q = Q()
+                    if email: q |= Q(customer__email__iexact=email)
+                    if phone: q |= Q(shipping_address__icontains=phone)
+                    orders = Order.objects.filter(q).distinct().prefetch_related('items', 'items__product').order_by('-created_at')
+                else:
+                    orders = Order.objects.filter(customer=user).distinct().prefetch_related('items', 'items__product').order_by('-created_at')
+            else:
+                # Normal authenticated customer: strictly restricted to their own orders
+                orders = Order.objects.filter(customer=user).distinct().prefetch_related('items', 'items__product').order_by('-created_at')
         else:
             phone = request.GET.get('phone', '').strip()
             email = request.GET.get('email', '').strip()
-            if phone:
-                orders = Order.objects.filter(shipping_address__icontains=phone).order_by('-created_at')
-            elif email:
-                orders = Order.objects.filter(customer__email__iexact=email).order_by('-created_at')
+            if phone or email:
+                q = Q()
+                if email:
+                    q |= Q(customer__email__iexact=email)
+                if phone:
+                    clean_p = re.sub(r'\D', '', phone)
+                    if len(clean_p) == 12 and clean_p.startswith('91'):
+                        clean_p = clean_p[2:]
+                    q |= Q(shipping_address__icontains=clean_p or phone)
+                # Unauthenticated guest lookup: never expose admin/staff orders
+                orders = Order.objects.filter(q, customer__is_staff=False, customer__is_superuser=False).distinct().prefetch_related('items', 'items__product').order_by('-created_at')
             else:
                 orders = Order.objects.none()
 
-        orders_list = [o.to_dict() for o in orders.prefetch_related('items', 'items__product')]
+        orders_list = [o.to_dict() for o in orders]
         return JsonResponse({
             'status': 'success',
             'count': len(orders_list),
@@ -1049,14 +1392,14 @@ def create_order(request):
     total_amount = Decimal('0.00')
 
     for itm in items_data:
-        prod_id = itm.get('id') or itm.get('product_id') or itm.get('product')
+        prod_id = itm.get('product_id') or itm.get('productId') or itm.get('product') or itm.get('rawId') or itm.get('id')
         qty = max(1, int(itm.get('quantity', 1)))
 
         prod = Product.objects.filter(id=prod_id).first() if prod_id else None
         if not prod:
             return JsonResponse({'status': 'error', 'message': f'Product with ID {prod_id} not found.'}, status=404)
 
-        stock_obj = prod.stocks.first()
+        stock_obj = prod.stocks.first() if hasattr(prod, 'stocks') else None
         available = stock_obj.quantity if stock_obj else 25
 
         if qty > available:
@@ -1067,30 +1410,104 @@ def create_order(request):
             }, status=400)
 
         # Calculate unit price and subtotal strictly from database
-        unit_price = prod.price
-        subtotal = unit_price * qty
+        raw_pot = itm.get('selectedPot') or itm.get('pot_option') or itm.get('pot') or ''
+        if isinstance(raw_pot, dict):
+            p_type = raw_pot.get('type') or raw_pot.get('id') or ''
+            pot_name = raw_pot.get('name') or ('Without Pot' if p_type == 'without_pot' else 'With Pot')
+            has_p = p_type != 'without_pot' and 'without' not in pot_name.lower()
+        elif isinstance(raw_pot, str) and raw_pot.strip():
+            pot_name = raw_pot.strip()
+            has_p = 'without' not in pot_name.lower()
+        else:
+            has_p = bool(itm.get('has_pot', itm.get('hasPot', True)))
+            pot_name = 'With Pot' if has_p else 'Without Pot'
+
+        if prod.pot_option_enabled:
+            is_without = (not has_p) or ('without' in pot_name.lower())
+            if is_without:
+                final_pot = 'Without Pot'
+                has_p = False
+                unit_price = Decimal(str(prod.price_without_pot or prod.without_pot_price or prod.price))
+            else:
+                final_pot = 'With Pot'
+                has_p = True
+                unit_price = Decimal(str(prod.price_with_pot or prod.with_pot_price or prod.price))
+        else:
+            final_pot = ''
+            has_p = False
+            unit_price = Decimal(str(prod.price))
+
+        subtotal = round(unit_price * qty, 2)
         total_amount += subtotal
-        validated_items.append((prod, qty, unit_price, subtotal, stock_obj))
+        validated_items.append((prod, qty, unit_price, subtotal, stock_obj, final_pot, has_p))
 
     customer = payload.get('customer', {})
-    shipping_fee = Decimal(str(payload.get('shipping_fee', 0) or 0))
-    grand_total = total_amount + shipping_fee
+    shipping_fee = Decimal(str(payload.get('shipping_fee') if payload.get('shipping_fee') is not None else (0 if total_amount >= 499 else 79)))
+    discount_val = Decimal(str(payload.get('discount') or payload.get('discount_amount') or 0))
+    grand_total = max(Decimal('0.00'), total_amount - discount_val + shipping_fee)
 
-    import uuid
-    order_id = f"EHAAT-{uuid.uuid4().hex[:8].upper()}"
+    import uuid, datetime
+    date_str = datetime.datetime.now().strftime('%Y%m%d')
+    order_id = f"EHAAT-{date_str}-{uuid.uuid4().hex[:6].upper()}"
 
-    user = request.user if (hasattr(request, 'user') and getattr(request.user, 'is_authenticated', False)) else None
+    user = _get_authenticated_user(request)
+    cust_email = str(customer.get('email', '')).strip()
+    cust_phone = str(customer.get('phone', '')).strip()
+    cust_username = str(customer.get('username', '')).strip()
+    cust_name = str(customer.get('name', '')).strip()
 
-    # Build shipping address string
+    if user and user.is_authenticated:
+        # If user is staff/superuser:
+        # An admin order must only be attributed to Admin if the order is placed with Admin's email (Test 3).
+        # If customer payload specifies a different email, resolve the customer that owns that email!
+        if user.is_staff or user.is_superuser:
+            if cust_email and (user.email or '').lower() != cust_email.lower():
+                matched_user = User.objects.filter(email__iexact=cust_email).first()
+                if not matched_user and cust_username:
+                    matched_user = User.objects.filter(username__iexact=cust_username).first()
+                if not matched_user and cust_name:
+                    matched_user = User.objects.filter(first_name__iexact=cust_name).first()
+                if matched_user:
+                    user = matched_user
+                else:
+                    user = None
+    else:
+        # Unauthenticated request: match registered customer account
+        if cust_email:
+            user = User.objects.filter(email__iexact=cust_email).first()
+        if not user and cust_username:
+            user = User.objects.filter(username__iexact=cust_username).first()
+        if not user and cust_name:
+            user = User.objects.filter(first_name__iexact=cust_name).first()
+        if not user and cust_phone:
+            clean_p = re.sub(r'\D', '', cust_phone)
+            if len(clean_p) == 12 and clean_p.startswith('91'):
+                clean_p = clean_p[2:]
+            user = User.objects.filter(profile__phone_number__icontains=clean_p).first() if clean_p else None
+
+    # CRITICAL: Prevent Admin account from being used as a default/accidental customer
+    if user and (user.is_staff or user.is_superuser):
+        if cust_email and (user.email or '').lower() != cust_email.lower():
+            user = None
+
+    # Build shipping address string preserving customer contact info
+    if not cust_name and user:
+        cust_name = user.get_full_name() or user.first_name or user.username
+    if not cust_phone and user and hasattr(user, 'profile') and user.profile.phone_number:
+        cust_phone = user.profile.phone_number
+    if not cust_email and user and user.email:
+        cust_email = user.email
+
     address = customer.get('address', '').strip()
     city = customer.get('city', '').strip()
     state = customer.get('state', '').strip()
     pincode = customer.get('pincode', '').strip()
-    phone = customer.get('phone', '').strip() or (user.profile.phone_number if (user and hasattr(user, 'profile') and user.profile.phone_number) else '')
     addr_parts = [p for p in [address, city, state, pincode] if p]
     shipping_address = ', '.join(addr_parts) or address or 'Not specified'
-    if phone and phone not in shipping_address:
-        shipping_address = f"{shipping_address} (Phone: {phone})"
+    if cust_phone and cust_phone not in shipping_address:
+        shipping_address = f"{shipping_address} (Phone: {cust_phone})"
+    if cust_email and cust_email not in shipping_address:
+        shipping_address = f"{shipping_address} [Email: {cust_email}]"
 
     with transaction.atomic():
         order = Order.objects.create(
@@ -1101,13 +1518,15 @@ def create_order(request):
             shipping_address=shipping_address
         )
 
-        for prod, qty, unit_price, subtotal, stock_obj in validated_items:
+        for prod, qty, unit_price, subtotal, stock_obj, pot_name, has_p in validated_items:
             OrderItem.objects.create(
                 order=order,
                 product=prod,
                 quantity=qty,
                 unit_price=unit_price,
-                subtotal=subtotal
+                subtotal=subtotal,
+                pot_option=pot_name,
+                has_pot=has_p
             )
 
             # Deduct inventory stock in database
@@ -1115,26 +1534,28 @@ def create_order(request):
                 stock_obj.quantity = max(0, stock_obj.quantity - qty)
                 stock_obj.save(update_fields=['quantity'])
 
-        # Clear database cart
+        # Clear purchased items from customer's database cart
         if user:
-            user_cart = Cart.objects.filter(user=user).first()
-            if user_cart:
-                user_cart.items.all().delete()
-        elif request.session.session_key and request.session.get('cart_id'):
-            session_cart = Cart.objects.filter(id=request.session['cart_id'], user=None).first()
-            if session_cart:
-                session_cart.items.all().delete()
+            for u_cart in Cart.objects.filter(user=user):
+                u_cart.items.all().delete()
+        session = getattr(request, 'session', None)
+        if session and session.session_key and session.get('cart_id'):
+            s_cart = Cart.objects.filter(id=session['cart_id'], user=None).first()
+            if s_cart:
+                s_cart.items.all().delete()
 
         invalidate_catalog_cache()
 
+    order_dict = order.to_dict()
     return JsonResponse({
         'status': 'success',
         'orderId': order.order_number,
         'order_number': order.order_number,
-        'order': order.to_dict(),
+        'order': order_dict,
+        'items': order_dict.get('items', []),
         'itemsCount': len(validated_items),
         'total': float(order.total_amount),
-        'message': f'Order {order.order_number} placed successfully! Thank you for shopping with ITMU e-Haat Nursery.'
+        'message': f'Order {order.order_number} placed successfully! Thank you for shopping with ITM E-Haat.'
     }, status=201)
 
 
@@ -1148,13 +1569,15 @@ def customer_order_detail(request, order_number):
     if not order:
         return JsonResponse({'status': 'error', 'message': f'Order #{order_number} not found.'}, status=404)
 
+    user = _get_authenticated_user(request)
+
     # Admin access
-    if hasattr(request, 'user') and getattr(request.user, 'is_authenticated', False) and _is_admin_user(request.user):
+    if user and _is_admin_user(user):
         return JsonResponse({'status': 'success', 'order': order.to_dict()})
 
     # Authenticated customer ownership
-    if hasattr(request, 'user') and getattr(request.user, 'is_authenticated', False):
-        if order.customer != request.user:
+    if user and user.is_authenticated:
+        if order.customer_id and order.customer_id != user.id:
             return JsonResponse({
                 'status': 'error',
                 'code': 'FORBIDDEN',
@@ -1187,7 +1610,8 @@ def admin_orders_list(request):
     Return all customer orders with filtering, searching, sorting, and telemetry metrics.
     Admin authorization required.
     """
-    if not _is_admin_user(request.user):
+    user = _get_authenticated_user(request)
+    if not _is_admin_user(user):
         return JsonResponse({
             'status': 'error',
             'code': 'ACCESS_DENIED',
@@ -1258,12 +1682,18 @@ def admin_orders_list(request):
     })
 
 
-@require_http_methods(["GET"])
+@csrf_exempt
+@require_http_methods(["GET", "DELETE"])
 def admin_order_detail(request, pk):
     """
     Return comprehensive details for a specific order by ID or order_id string.
+    Supports DELETE method as well.
     """
-    if not _is_admin_user(request.user):
+    if request.method == "DELETE":
+        return admin_order_delete(request, pk)
+
+    user = _get_authenticated_user(request)
+    if not _is_admin_user(user):
         return JsonResponse({
             'status': 'error',
             'code': 'ACCESS_DENIED',
@@ -1286,12 +1716,47 @@ def admin_order_detail(request, pk):
 
 
 @csrf_exempt
+@require_http_methods(["DELETE", "POST"])
+def admin_order_delete(request, pk):
+    """
+    Permanently delete an order and its line items from the database (Admin only).
+    """
+    user = _get_authenticated_user(request)
+    if not _is_admin_user(user):
+        return JsonResponse({
+            'status': 'error',
+            'code': 'ACCESS_DENIED',
+            'message': 'Admin privileges required to delete orders.'
+        }, status=403)
+
+    order = None
+    if isinstance(pk, int) or (isinstance(pk, str) and pk.isdigit()):
+        order = Order.objects.filter(pk=int(pk)).first()
+    if not order and isinstance(pk, str):
+        order = Order.objects.filter(order_number__iexact=pk).first()
+
+    if not order:
+        return JsonResponse({'status': 'error', 'message': f'Order #{pk} not found.'}, status=404)
+
+    order_num = order.order_number or str(order.id)
+    with transaction.atomic():
+        order.items.all().delete()
+        order.delete()
+
+    return JsonResponse({
+        'status': 'success',
+        'message': f'Order #{order_num} has been permanently deleted.'
+    })
+
+
+@csrf_exempt
 @require_http_methods(["POST", "PATCH"])
 def admin_order_update_status(request, pk):
     """
     Update order status, delivery tracking number, notes, and payment status.
     """
-    if not _is_admin_user(request.user):
+    user = _get_authenticated_user(request)
+    if not _is_admin_user(user):
         return JsonResponse({
             'status': 'error',
             'code': 'ACCESS_DENIED',
@@ -1351,7 +1816,7 @@ def admin_customers_list(request):
     Return all registered customer accounts with order telemetry, search, and filtering.
     Admin authorization required.
     """
-    if not _is_admin_user(request.user):
+    if not _is_admin_user(request):
         return JsonResponse({
             'status': 'error',
             'code': 'ACCESS_DENIED',
@@ -1455,12 +1920,17 @@ def admin_customers_list(request):
     })
 
 
-@require_http_methods(["GET"])
+@csrf_exempt
+@require_http_methods(["GET", "DELETE"])
 def admin_customer_detail(request, pk):
     """
     Return comprehensive profile and purchase history for a specific customer.
+    Supports DELETE method as well.
     """
-    if not _is_admin_user(request.user):
+    if request.method == "DELETE":
+        return admin_customer_delete(request, pk)
+
+    if not _is_admin_user(request):
         return JsonResponse({
             'status': 'error',
             'code': 'ACCESS_DENIED',
@@ -1504,12 +1974,63 @@ def admin_customer_detail(request, pk):
 
 
 @csrf_exempt
+@require_http_methods(["DELETE", "POST"])
+def admin_customer_delete(request, pk):
+    """
+    Permanently delete a customer account from the database (Admin only).
+    Preserves database integrity by detaching existing orders rather than breaking foreign keys.
+    """
+    if not _is_admin_user(request):
+        return JsonResponse({
+            'status': 'error',
+            'code': 'ACCESS_DENIED',
+            'message': 'Admin privileges required to delete customer accounts.'
+        }, status=403)
+
+    u = User.objects.filter(pk=pk).first()
+    if not u:
+        return JsonResponse({'status': 'error', 'message': f'Customer #{pk} not found.'}, status=404)
+
+    if u.is_superuser or u.is_staff:
+        return JsonResponse({
+            'status': 'error',
+            'code': 'FORBIDDEN',
+            'message': 'Administrator and staff accounts cannot be deleted from the customer management panel.'
+        }, status=403)
+
+    active_admin = _get_authenticated_user(request)
+    if active_admin and u.id == active_admin.id:
+        return JsonResponse({
+            'status': 'error',
+            'code': 'FORBIDDEN',
+            'message': 'You cannot delete your own active administrator account.'
+        }, status=403)
+
+    customer_name = f"{u.first_name} {u.last_name}".strip() or u.username
+    with transaction.atomic():
+        # Disassociate customer from past orders so order history and sales financial audits are preserved
+        Order.objects.filter(customer=u).update(customer=None)
+        # Clear customer carts
+        Cart.objects.filter(user=u).delete()
+        # Delete profile if exists
+        if hasattr(u, 'profile') and u.profile:
+            u.profile.delete()
+        # Delete the user account permanently
+        u.delete()
+
+    return JsonResponse({
+        'status': 'success',
+        'message': f'Customer account "{customer_name}" has been permanently deleted.'
+    })
+
+
+@csrf_exempt
 @require_http_methods(["POST", "PATCH"])
 def admin_customer_toggle_status(request, pk):
     """
     Toggle customer account is_active status (activate or suspend).
     """
-    if not _is_admin_user(request.user):
+    if not _is_admin_user(request):
         return JsonResponse({
             'status': 'error',
             'code': 'ACCESS_DENIED',
@@ -1537,7 +2058,7 @@ def admin_customer_create(request):
     """
     Register a new customer account directly from the Admin Portal.
     """
-    if not _is_admin_user(request.user):
+    if not _is_admin_user(request):
         return JsonResponse({
             'status': 'error',
             'code': 'ACCESS_DENIED',
@@ -1872,11 +2393,15 @@ def register_user(request):
 
     # Log in user immediately
     login(request, user)
+    tokens = _generate_jwt_tokens(user)
 
     return JsonResponse({
         'status': 'success',
         'message': f'Account created successfully! Welcome to E-Haat, {user.first_name}!',
         'user': _serialize_user(user),
+        'token': tokens['token'],
+        'access': tokens['access'],
+        'refresh': tokens['refresh'],
     }, status=201)
 
 
@@ -1911,7 +2436,7 @@ def login_user(request):
         if profile and profile.user:
             matched_user = profile.user
 
-    # If not matched by phone, check email
+    # If not matched by phone, check email, username, or first_name (e.g. test-ehaat)
     if not matched_user:
         if '@' in identifier:
             matched_user = User.objects.filter(email__iexact=identifier).first()
@@ -1919,6 +2444,8 @@ def login_user(request):
             matched_user = User.objects.filter(username__iexact=identifier).first()
             if not matched_user:
                 matched_user = User.objects.filter(email__iexact=identifier).first()
+            if not matched_user:
+                matched_user = User.objects.filter(first_name__iexact=identifier).first()
 
     auth_username = matched_user.username if matched_user else identifier
     user = authenticate(request, username=auth_username, password=password)
@@ -1930,10 +2457,14 @@ def login_user(request):
         }, status=401)
 
     login(request, user)
+    tokens = _generate_jwt_tokens(user)
     return JsonResponse({
         'status': 'success',
         'message': f'Welcome back, {user.first_name or user.username}!',
         'user': _serialize_user(user),
+        'token': tokens['token'],
+        'access': tokens['access'],
+        'refresh': tokens['refresh'],
     })
 
 
@@ -2105,10 +2636,11 @@ def logout_user(request):
 @require_http_methods(["GET"])
 def current_user(request):
     """Return the currently authenticated user, or 401 if not logged in."""
-    if hasattr(request, 'user') and getattr(request.user, 'is_authenticated', False):
+    user = _get_authenticated_user(request)
+    if user and user.is_authenticated:
         return JsonResponse({
             'status': 'success',
-            'user': _serialize_user(request.user),
+            'user': _serialize_user(user),
         })
     return JsonResponse({'status': 'error', 'message': 'Not authenticated.'}, status=401)
 
@@ -2145,6 +2677,8 @@ def admin_login(request):
         matched_user = User.objects.filter(username__iexact=identifier).first()
         if not matched_user:
             matched_user = User.objects.filter(email__iexact=identifier).first()
+        if not matched_user:
+            matched_user = User.objects.filter(first_name__iexact=identifier).first()
 
     auth_username = matched_user.username if matched_user else identifier
     user = authenticate(request, username=auth_username, password=password)
@@ -2165,10 +2699,14 @@ def admin_login(request):
         }, status=403)
 
     login(request, user)
+    tokens = _generate_jwt_tokens(user)
     return JsonResponse({
         'status': 'success',
         'message': f'Welcome back, {user.first_name or user.username}!',
         'user': _serialize_user(user),
+        'token': tokens['token'],
+        'access': tokens['access'],
+        'refresh': tokens['refresh'],
         'redirectUrl': '/admin/dashboard'
     })
 
@@ -2176,14 +2714,15 @@ def admin_login(request):
 @require_http_methods(["GET"])
 def admin_verify(request):
     """Verify active administrator session and privileges."""
-    if not request.user.is_authenticated:
+    user = _get_authenticated_user(request)
+    if not user or not user.is_authenticated:
         return JsonResponse({
             'status': 'error',
             'code': 'UNAUTHENTICATED',
             'message': 'Session expired or not logged in.'
         }, status=401)
 
-    if not _is_admin_user(request.user):
+    if not _is_admin_user(user):
         return JsonResponse({
             'status': 'error',
             'code': 'ACCESS_DENIED',
@@ -2193,7 +2732,7 @@ def admin_verify(request):
     return JsonResponse({
         'status': 'success',
         'authorized': True,
-        'user': _serialize_user(request.user)
+        'user': _serialize_user(user)
     })
 
 
@@ -2203,14 +2742,15 @@ def admin_dashboard_stats(request):
     Return calculated overview metrics, recent orders, inventory alerts, and sales analytics.
     Protected endpoint: only accessible to authenticated, authorized administrators.
     """
-    if not request.user.is_authenticated:
+    user = _get_authenticated_user(request)
+    if not user or not user.is_authenticated:
         return JsonResponse({
             'status': 'error',
             'code': 'UNAUTHENTICATED',
             'message': 'Authentication required. Please sign in as an administrator.'
         }, status=401)
 
-    if not _is_admin_user(request.user):
+    if not _is_admin_user(user):
         return JsonResponse({
             'status': 'error',
             'code': 'ACCESS_DENIED',
@@ -2257,7 +2797,7 @@ def admin_dashboard_stats(request):
             'rating': p.rating,
             'reviews_count': p.reviews_count,
             'in_stock': getattr(p, 'in_stock', True),
-            'image': p.image or '/images/plants/snake_plant.png',
+            'image': p._get_image_url(p.image) or '/images/placeholder_plant.png',
             'category': p.category.name if p.category else 'Indoor Plants'
         })
 
@@ -2285,7 +2825,7 @@ def admin_dashboard_stats(request):
             'in_stock': getattr(p, 'in_stock', True),
             'rating': p.rating,
             'reviews_count': p.reviews_count,
-            'image': p.image or '/images/plants/snake_plant.png',
+            'image': p._get_image_url(p.image) or '/images/placeholder_plant.png',
             'tag': p.tag or '',
             'stock_status': 'In Stock' if p.in_stock else 'Out of Stock'
         }

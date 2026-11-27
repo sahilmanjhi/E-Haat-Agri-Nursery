@@ -54,7 +54,7 @@ export default function OurStory() {
                 letterSpacing: '1px',
                 marginBottom: '20px'
               }}>
-                ITMU e-haat AGRI NURSERY
+                ITM E-Haat
               </div>
 
               {/* Central Quote Graphic */}
@@ -93,7 +93,7 @@ export default function OurStory() {
                 />
                 <div>
                   <div style={{ fontSize: '0.95rem', color: '#FED02F', fontWeight: '800', lineHeight: '1.2' }}>
-                    ITMU e-haat Agri Nursery
+                    ITM E-Haat
                   </div>
                   <div style={{ fontSize: '0.75rem', color: 'rgba(255,255,255,0.85)', marginTop: '2px' }}>
                     Freshness at Your Doorstep.
@@ -136,7 +136,7 @@ export default function OurStory() {
               lineHeight: '1.6'
             }}>
               <p>
-                When <strong>ITMU e-haat Agri Nursery</strong> was created, we believed that more people would fall in love with gardening if it felt simpler, more accessible, and less intimidating.
+                When <strong>ITM E-Haat</strong> was created, we believed that more people would fall in love with gardening if it felt simpler, more accessible, and less intimidating.
               </p>
               <p>
                 Growing plants has always been a part of who we are, rooted in our homes, our traditions, our everyday lives. But for many, getting started wasn't easy. ITMU e-haat was created to change that. To make gardening easy and inviting for everyone, whether you're bringing home your very first plant or nurturing a lifelong passion.
@@ -145,7 +145,7 @@ export default function OurStory() {
                 Because that special connection to nature, once you feel it, never really leaves you.
               </p>
               <div style={{ fontWeight: '700', color: '#FED02F', fontSize: '1rem', marginTop: '6px' }}>
-                Welcome to ITMU e-haat Agri Nursery — Freshness at Your Doorstep.! 🌿
+                Welcome to ITM E-Haat — Freshness at Your Doorstep.! 🌿
               </div>
             </div>
           </div>

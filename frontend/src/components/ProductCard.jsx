@@ -38,7 +38,7 @@ export default function ProductCard({
           alt={product.name} 
           onError={(e) => {
             e.currentTarget.onerror = null;
-            e.currentTarget.src = "/images/categories/fertilizers.jpg";
+            e.currentTarget.src = "/images/placeholder_plant.png";
           }}
         />
         
@@ -69,18 +69,18 @@ export default function ProductCard({
         {/* Quick Plant Care Specs */}
         <div className="card-care-specs">
           <div className="care-spec-item" title="Sunlight Requirement">
-            <Sun size={13} style={{ color: '#EAB308' }} />
+            <Sun size={13} className="care-spec-icon care-spec-icon-sun" style={{ color: '#EAB308' }} />
             <span>{product.light && product.light !== 'N/A' ? product.light.split(' ')[0] : 'Balcony'}</span>
           </div>
-          <div style={{ color: '#CADFD4' }}>|</div>
+          <span className="care-spec-divider" aria-hidden="true" />
           <div className="care-spec-item" title="Water Frequency">
-            <Droplets size={13} style={{ color: '#0284C7' }} />
+            <Droplets size={13} className="care-spec-icon care-spec-icon-water" style={{ color: '#0284C7' }} />
             <span>{product.water && product.water !== 'N/A' ? product.water.split(' ')[0] : 'Soil'}</span>
           </div>
           {product.petFriendly && (
             <>
-              <div style={{ color: '#CADFD4' }}>|</div>
-              <div className="care-spec-item" style={{ color: '#00B566' }} title="Pet Friendly">
+              <span className="care-spec-divider" aria-hidden="true" />
+              <div className="care-spec-item care-spec-item-pet" style={{ color: '#00B566' }} title="Pet Friendly">
                 <span>🐾 Pet Safe</span>
               </div>
             </>
@@ -96,26 +96,14 @@ export default function ProductCard({
           <span className="reviews">({product.reviewsCount} reviews)</span>
         </div>
 
-        {/* Pot Swatches Preview */}
-        {product.potOptions && product.potOptions.length > 0 && (
-          <div style={{ display: 'flex', alignItems: 'center', gap: '6px', marginBottom: '12px' }}>
-            <span style={{ fontSize: '0.7rem', color: '#64748B', fontWeight: '600' }}>Planter:</span>
-            {product.potOptions.map(pot => (
-              <span 
-                key={pot.id}
-                title={pot.name}
-                style={{
-                  width: '12px',
-                  height: '12px',
-                  borderRadius: '50%',
-                  backgroundColor: pot.hex,
-                  border: '1px solid #CBD5E1',
-                  display: 'inline-block'
-                }}
-              />
-            ))}
+        {/* Pot Options Tag */}
+        {(product.potOptionEnabled || product.pot_option_enabled) ? (
+          <div className="card-pot-options-tag">
+            <span>🪴 With Pot: <strong>₹{product.priceWithPot || product.withPotPrice || product.price}</strong></span>
+            <span className="card-pot-dot">•</span>
+            <span>🌱 Without: <strong>₹{product.priceWithoutPot || product.withoutPotPrice || 0}</strong></span>
           </div>
-        )}
+        ) : null}
 
         {/* Price & Action */}
         <div className="card-bottom">
@@ -138,7 +126,15 @@ export default function ProductCard({
           ) : (
             <button 
               className="add-cart-btn"
-              onClick={() => onAddToCart(product, product.potOptions ? product.potOptions[0] : null)}
+              onClick={() => {
+                const defaultPot = (product.potOptionEnabled || product.pot_option_enabled) ? {
+                  id: 'with_pot',
+                  type: 'with_pot',
+                  name: 'With Pot',
+                  price: Number(product.priceWithPot ?? product.withPotPrice ?? product.price)
+                } : null;
+                onAddToCart(product, defaultPot);
+              }}
               title="Add to Cart"
             >
               <ShoppingBag size={16} />

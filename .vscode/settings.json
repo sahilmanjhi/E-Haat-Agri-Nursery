@@ -1,0 +1,11 @@
+{
+  "python.analysis.extraPaths": [
+    "./backend",
+    "."
+  ],
+  "python.autoComplete.extraPaths": [
+    "./backend",
+    "."
+  ]
+}
+

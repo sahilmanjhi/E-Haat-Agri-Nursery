@@ -28,13 +28,15 @@ import {
   Copy,
   IndianRupee,
   ShieldCheck,
-  Send
+  Send,
+  Trash2
 } from 'lucide-react';
 import AdminLayout from '../components/AdminLayout';
 import {
   fetchAdminOrders,
   fetchAdminOrderDetail,
-  updateAdminOrderStatus
+  updateAdminOrderStatus,
+  deleteAdminOrder
 } from '../services/api';
 
 export default function AdminOrders({ onLogout, onNavigate }) {
@@ -42,6 +44,10 @@ export default function AdminOrders({ onLogout, onNavigate }) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [toast, setToast] = useState(null);
+
+  // Delete confirmation modal state
+  const [deleteModalOrder, setDeleteModalOrder] = useState(null);
+  const [isDeletingOrder, setIsDeletingOrder] = useState(false);
 
   // Orders and telemetry
   const [orders, setOrders] = useState([]);
@@ -83,6 +89,33 @@ export default function AdminOrders({ onLogout, onNavigate }) {
     setTimeout(() => {
       setToast(null);
     }, 3800);
+  };
+
+  // Permanently delete an order handler
+  const confirmDeleteOrder = async () => {
+    if (!deleteModalOrder) return;
+    setIsDeletingOrder(true);
+    const ordId = deleteModalOrder.rawId || deleteModalOrder.id || deleteModalOrder.order_id;
+    const ordDisplay = deleteModalOrder.order_id || `#${deleteModalOrder.id}`;
+    try {
+      const res = await deleteAdminOrder(ordId);
+      if (res && res.status === 'success') {
+        setOrders((prev) => prev.filter((o) => o.id !== deleteModalOrder.id && o.order_id !== deleteModalOrder.order_id));
+        setMetrics((prev) => ({
+          ...prev,
+          total_orders: Math.max(0, (prev.total_orders || 1) - 1),
+          total_revenue: Math.max(0, (prev.total_revenue || 0) - (deleteModalOrder.status !== 'cancelled' ? Number(deleteModalOrder.total_amount || 0) : 0))
+        }));
+        showToast(`Order ${ordDisplay} was permanently deleted.`, 'success');
+      } else {
+        showToast(res?.message || 'Failed to delete order.', 'error');
+      }
+    } catch (err) {
+      showToast('Network error while deleting order.', 'error');
+    } finally {
+      setIsDeletingOrder(false);
+      setDeleteModalOrder(null);
+    }
   };
 
   // Load orders
@@ -298,18 +331,10 @@ export default function AdminOrders({ onLogout, onNavigate }) {
     }));
   };
 
-  // Image fallback helper
-  const resolvePlantThumb = (img, name) => {
-    if (img && img.startsWith('/images/')) return img;
-    const lower = (name || '').toLowerCase();
-    if (lower.includes('snake')) return '/images/plants/snake_plant.png';
-    if (lower.includes('monstera')) return '/images/plants/monstera.png';
-    if (lower.includes('zz')) return '/images/plants/zz_plant.png';
-    if (lower.includes('lily')) return '/images/plants/peace_lily.png';
-    if (lower.includes('palm') || lower.includes('areca')) return '/images/plants/areca_palm.jpg';
-    if (lower.includes('jade') || lower.includes('money')) return '/images/plants/jade_plant.jpg';
-    if (lower.includes('seed')) return '/images/plants/heirloom_seeds.jpg';
-    return '/images/plants/snake_plant.png';
+  // Image resolver - Priority: 1. Exact product image, 2. Default placeholder
+  const resolvePlantThumb = (img) => {
+    if (img && typeof img === 'string' && img.trim()) return img.trim();
+    return '/images/placeholder_plant.png';
   };
 
   return (
@@ -839,7 +864,7 @@ export default function AdminOrders({ onLogout, onNavigate }) {
                     <th style={{ padding: '14px 18px', minWidth: 150, whiteSpace: 'nowrap', fontSize: '0.78rem', fontWeight: 700, color: '#527867', textTransform: 'uppercase', letterSpacing: '0.04em' }}>
                       Delivery Status
                     </th>
-                    <th style={{ padding: '14px 18px', minWidth: 120, whiteSpace: 'nowrap', fontSize: '0.78rem', fontWeight: 700, color: '#527867', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right' }}>
+                    <th style={{ padding: '14px 18px', minWidth: 160, whiteSpace: 'nowrap', fontSize: '0.78rem', fontWeight: 700, color: '#527867', textTransform: 'uppercase', letterSpacing: '0.04em', textAlign: 'right' }}>
                       Actions
                     </th>
                   </tr>
@@ -902,19 +927,38 @@ export default function AdminOrders({ onLogout, onNavigate }) {
 
                         {/* Customer */}
                         <td style={{ padding: '16px 18px', verticalAlign: 'middle' }}>
-                          <div style={{ fontWeight: 700, color: '#133827', fontSize: '0.9rem' }}>
-                            {ord.customer_name}
+                          <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                            <span style={{ fontWeight: 700, color: '#133827', fontSize: '0.9rem' }}>
+                              {ord.customer_name || 'Guest Customer'}
+                            </span>
+                            {ord.customer_id && (
+                              <span style={{
+                                fontSize: '0.7rem',
+                                color: '#146B3A',
+                                background: '#E8F5E9',
+                                padding: '1px 6px',
+                                borderRadius: 4,
+                                fontWeight: 600
+                              }}>
+                                #{ord.customer_id}
+                              </span>
+                            )}
                           </div>
-                          <div style={{ fontSize: '0.78rem', color: '#68897A', marginTop: 2 }}>
-                            {ord.customer_phone ? (
+                          {ord.customer_email && (
+                            <div style={{ fontSize: '0.78rem', color: '#1E3A8A', marginTop: 3, fontWeight: 500 }}>
+                              {ord.customer_email}
+                            </div>
+                          )}
+                          {ord.customer_phone && (
+                            <div style={{ fontSize: '0.76rem', color: '#68897A', marginTop: 2 }}>
                               <a
                                 href={`tel:${ord.customer_phone}`}
                                 style={{ color: '#146B3A', textDecoration: 'none', fontWeight: 600 }}
                               >
                                 {ord.customer_phone}
                               </a>
-                            ) : ord.customer_email || 'No phone'}
-                          </div>
+                            </div>
+                          )}
                           {ord.city && (
                             <div style={{
                               display: 'inline-flex',
@@ -955,7 +999,7 @@ export default function AdminOrders({ onLogout, onNavigate }) {
                                   }}
                                   onError={(e) => {
                                     e.target.onerror = null;
-                                    e.target.src = '/images/plants/snake_plant.png';
+                                    e.target.src = '/images/placeholder_plant.png';
                                   }}
                                 />
                               ))}
@@ -972,7 +1016,7 @@ export default function AdminOrders({ onLogout, onNavigate }) {
                                 overflow: 'hidden',
                                 textOverflow: 'ellipsis'
                               }}>
-                                {items.map(i => i.product_name).join(', ') || 'Nursery catalog items'}
+                                {items.map(i => i.product_name).join(', ') || 'Store catalog items'}
                               </div>
                             </div>
                           </div>
@@ -1123,6 +1167,36 @@ export default function AdminOrders({ onLogout, onNavigate }) {
                               }}
                             >
                               <Printer size={15} />
+                            </button>
+
+                            <button
+                              type="button"
+                              onClick={() => setDeleteModalOrder(ord)}
+                              title="Delete Order Permanently"
+                              style={{
+                                padding: '7px 10px',
+                                borderRadius: 8,
+                                border: '1.5px solid #FCA5A5',
+                                background: '#FEF2F2',
+                                color: '#DC2626',
+                                cursor: 'pointer',
+                                display: 'flex',
+                                alignItems: 'center',
+                                justifyContent: 'center',
+                                transition: 'all 0.15s ease'
+                              }}
+                              onMouseEnter={(e) => {
+                                e.currentTarget.style.backgroundColor = '#DC2626';
+                                e.currentTarget.style.color = '#FFFFFF';
+                                e.currentTarget.style.borderColor = '#DC2626';
+                              }}
+                              onMouseLeave={(e) => {
+                                e.currentTarget.style.backgroundColor = '#FEF2F2';
+                                e.currentTarget.style.color = '#DC2626';
+                                e.currentTarget.style.borderColor = '#FCA5A5';
+                              }}
+                            >
+                              <Trash2 size={15} />
                             </button>
                           </div>
                         </td>
@@ -1387,7 +1461,7 @@ export default function AdminOrders({ onLogout, onNavigate }) {
                     >
                       <option value="pending">Pending (Order Placed)</option>
                       <option value="processing">Processing (Packing & Quality Inspection)</option>
-                      <option value="dispatched">Dispatched (Handed to Nursery Courier)</option>
+                      <option value="dispatched">Dispatched (Handed to Delivery Courier)</option>
                       <option value="out_for_delivery">Out for Delivery (With Delivery Agent)</option>
                       <option value="delivered">Delivered (Successfully Handed to Customer)</option>
                       <option value="cancelled">Cancelled (Order Voided)</option>
@@ -1422,7 +1496,7 @@ export default function AdminOrders({ onLogout, onNavigate }) {
                     </label>
                     <textarea
                       rows={2}
-                      placeholder="Add nursery dispatch notes or customer special requests..."
+                      placeholder="Add dispatch notes or customer special requests..."
                       value={orderNotesInput}
                       onChange={(e) => setOrderNotesInput(e.target.value)}
                       style={{
@@ -1579,7 +1653,7 @@ export default function AdminOrders({ onLogout, onNavigate }) {
                           }}
                           onError={(e) => {
                             e.target.onerror = null;
-                            e.target.src = '/images/plants/snake_plant.png';
+                            e.target.src = '/images/placeholder_plant.png';
                           }}
                         />
                         <div>
@@ -1650,7 +1724,7 @@ export default function AdminOrders({ onLogout, onNavigate }) {
           <div style={{ padding: 40, fontFamily: 'sans-serif', color: '#111' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', borderBottom: '2px solid #0A4C36', paddingBottom: 20 }}>
               <div>
-                <h2 style={{ margin: 0, color: '#0A4C36' }}>ITMU E-Haat Agri Nursery</h2>
+                <h2 style={{ margin: 0, color: '#0A4C36' }}>ITM E-Haat</h2>
                 <p style={{ margin: '4px 0 0 0', fontSize: '0.9rem', color: '#555' }}>
                   ITM University Gwalior Campus, NH-44, Turari, Gwalior (M.P.) 474001
                 </p>
@@ -1728,6 +1802,78 @@ export default function AdminOrders({ onLogout, onNavigate }) {
 
             <div style={{ marginTop: 60, borderTop: '1px solid #EEE', paddingTop: 20, textAlign: 'center', fontSize: '0.85rem', color: '#666' }}>
               Thank you for supporting sustainable greenery with ITMU E-Haat! Fresh plants guaranteed.
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ================= DELETE CONFIRMATION MODAL ================= */}
+      {deleteModalOrder && (
+        <div className="itmu-modal-backdrop" onClick={() => !isDeletingOrder && setDeleteModalOrder(null)}>
+          <div className="itmu-confirm-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="itmu-confirm-modal-icon">
+              <Trash2 size={28} color="#DC2626" />
+            </div>
+
+            <h3 className="itmu-confirm-modal-title">Delete Order</h3>
+            <p className="itmu-confirm-modal-desc">
+              Are you sure you want to permanently delete order{' '}
+              <strong>"{deleteModalOrder.order_id || `#${deleteModalOrder.id}`}"</strong>?
+              This action cannot be undone and will permanently remove this order and its items from the database.
+            </p>
+
+            <div className="itmu-confirm-modal-preview">
+              <div style={{ flex: 1 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 }}>
+                  <strong style={{ fontSize: '0.95rem', color: '#172B24' }}>
+                    {deleteModalOrder.order_id || `#${deleteModalOrder.id}`}
+                  </strong>
+                  <span style={{ fontSize: '0.78rem', fontWeight: 700, padding: '2px 8px', borderRadius: 999, background: '#E8F5E9', color: '#0A4C36' }}>
+                    {deleteModalOrder.status_display || deleteModalOrder.status}
+                  </span>
+                </div>
+                <p style={{ margin: '2px 0', fontSize: '0.82rem', color: '#64748B' }}>
+                  Customer: <strong>{deleteModalOrder.customer_name || 'Guest'}</strong> • {(deleteModalOrder.items || []).length} items
+                </p>
+                <p style={{ margin: '2px 0', fontSize: '0.85rem', fontWeight: 700, color: '#0A4C36' }}>
+                  Total: ₹{Number(deleteModalOrder.total_amount || 0).toLocaleString('en-IN')}
+                </p>
+              </div>
+            </div>
+
+            <div className="itmu-confirm-modal-buttons">
+              <button
+                type="button"
+                className="itmu-btn-outline"
+                onClick={() => setDeleteModalOrder(null)}
+                disabled={isDeletingOrder}
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                className="itmu-btn-danger"
+                onClick={confirmDeleteOrder}
+                disabled={isDeletingOrder}
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  gap: 6
+                }}
+              >
+                {isDeletingOrder ? (
+                  <>
+                    <RefreshCw size={15} className="itmu-spin" />
+                    <span>Deleting...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 size={16} />
+                    <span>Delete Permanently</span>
+                  </>
+                )}
+              </button>
             </div>
           </div>
         </div>

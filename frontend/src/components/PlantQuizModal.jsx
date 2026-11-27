@@ -210,7 +210,7 @@ export default function PlantQuizModal({ isOpen, onClose, onAddToCart, onQuickVi
                   <button 
                     className="add-cart-btn"
                     onClick={() => {
-                      onAddToCart(product, product.potOptions ? product.potOptions[0] : null);
+                      onAddToCart(product);
                       onClose();
                     }}
                   >

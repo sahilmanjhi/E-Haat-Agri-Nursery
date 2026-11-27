@@ -448,7 +448,7 @@ export const HERO_SLIDES = [
     id: 1,
     title: "Bring Nature Indoors",
     subtitle: "Lush Air Purifying Plants Grown with Love & Care",
-    tagline: "INDIA'S PREMIUM ONLINE NURSERY",
+    tagline: "INDIA'S PREMIUM ONLINE AGRI STORE",
     ctaText: "Shop Bestselling Plants",
     ctaLink: "Indoor Plants",
     bgGradient: "linear-gradient(135deg, rgba(10, 76, 54, 0.92) 0%, rgba(6, 56, 39, 0.85) 100%)",
