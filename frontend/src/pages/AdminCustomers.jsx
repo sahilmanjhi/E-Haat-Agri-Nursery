@@ -250,7 +250,7 @@ export default function AdminCustomers({ onLogout, onNavigate }) {
             style={{ display: 'flex', alignItems: 'center', gap: 6 }}
           >
             <RefreshCw size={15} className={refreshing ? 'itmu-spin' : ''} />
-            <span>{refreshing ? 'Syncing...' : 'Sync Members'}</span>
+            <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
           </button>
 
           <button
@@ -333,7 +333,7 @@ export default function AdminCustomers({ onLogout, onNavigate }) {
                   Customer Management
                 </h1>
                 <p style={{ margin: '3px 0 0 0', fontSize: '0.88rem', color: '#527867' }}>
-                  Registered plant parents, authenticated accounts, and engagement telemetry
+                  Registered plant parents and customer accounts
                 </p>
               </div>
             </div>
@@ -380,7 +380,7 @@ export default function AdminCustomers({ onLogout, onNavigate }) {
               </div>
             </div>
             <div style={{ fontSize: '0.78rem', color: '#68897A', marginTop: 8 }}>
-              Registered database accounts
+              Registered customer accounts
             </div>
           </div>
 
@@ -661,9 +661,6 @@ export default function AdminCustomers({ onLogout, onNavigate }) {
             <div style={{ padding: '60px 20px', textAlign: 'center' }}>
               <div className="itmu-admin-spinner" style={{ margin: '0 auto 16px auto' }} />
               <h4 style={{ margin: 0, color: '#0D3829', fontWeight: 700 }}>Retrieving registered customer profiles...</h4>
-              <p style={{ margin: '6px 0 0 0', color: '#68897A', fontSize: '0.85rem' }}>
-                Querying database customer table
-              </p>
             </div>
           ) : error ? (
             <div style={{ padding: '50px 20px', textAlign: 'center' }}>
@@ -1456,7 +1453,7 @@ export default function AdminCustomers({ onLogout, onNavigate }) {
             <p className="itmu-confirm-modal-desc">
               Are you sure you want to permanently delete customer{' '}
               <strong>"{deleteModalCustomer.name || deleteModalCustomer.username}"</strong>?
-              This will permanently remove the user credentials and profile from the database.
+              This will permanently remove the user credentials and profile.
             </p>
 
             <div className="itmu-confirm-modal-preview">

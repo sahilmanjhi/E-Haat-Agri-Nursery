@@ -337,7 +337,7 @@ export default function AdminProductsList({ onNavigate, onLogout }) {
             className="itmu-btn-outline"
             onClick={() => loadData(true)}
             disabled={refreshing}
-            title="Refresh database catalog"
+            title="Refresh catalog"
           >
             <RefreshCw size={16} className={refreshing ? 'itmu-spin' : ''} />
             <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
@@ -365,7 +365,7 @@ export default function AdminProductsList({ onNavigate, onLogout }) {
             <span className="itmu-stat-number">{stats.total}</span>
             <span className="itmu-stat-title">Total Products</span>
             <div className="itmu-stat-trend itmu-stat-trend--green">
-              <span>● Synced with Database</span>
+              <span>All Varieties Active</span>
             </div>
           </div>
         </div>
@@ -596,7 +596,7 @@ export default function AdminProductsList({ onNavigate, onLogout }) {
         <div className="itmu-panel itmu-loading-box">
           <div className="itmu-admin-spinner" style={{ width: 36, height: 36 }} />
           <p style={{ marginTop: 14, color: '#146B3A', fontWeight: 600 }}>
-            Fetching catalog products from database...
+            Loading catalog products...
           </p>
         </div>
       ) : error ? (
@@ -854,10 +854,6 @@ export default function AdminProductsList({ onNavigate, onLogout }) {
             <span>
               Showing {filteredProducts.length} of {products.length} products
             </span>
-            <div className="itmu-table-footer-legend">
-              <span className="itmu-legend-dot itmu-legend-dot--darkgreen" />
-              <span>Interactive 1-Click Stock Toggle Enabled</span>
-            </div>
           </div>
         </div>
       ) : (

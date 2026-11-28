@@ -94,7 +94,7 @@ export default function AdminInventory({ onLogout, onNavigate }) {
         setProducts(data.products || []);
         setLowStockAlerts(data.low_stock_alerts || []);
         if (isRefresh) {
-          showToast('Inventory telemetry updated from live database!', 'success');
+          showToast('Inventory updated successfully!', 'success');
         }
       } else {
         setError(data?.message || 'Unable to load inventory data from server.');
@@ -327,10 +327,10 @@ export default function AdminInventory({ onLogout, onNavigate }) {
             className="itmu-btn itmu-btn-outline"
             onClick={() => loadInventory(true)}
             disabled={refreshing}
-            title="Refresh database inventory telemetry"
+            title="Refresh inventory"
           >
             <RefreshCw size={16} className={refreshing ? 'itmu-spin-animation' : ''} />
-            <span>{refreshing ? 'Updating...' : 'Sync Live'}</span>
+            <span>{refreshing ? 'Updating...' : 'Refresh'}</span>
           </button>
 
           {lowStockAlerts.length > 0 && (

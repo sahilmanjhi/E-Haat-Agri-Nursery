@@ -458,7 +458,7 @@ export async function loginUser({ identifier, username, email, password }) {
   } catch (err) {
     return {
       status: 'error',
-      message: 'Unable to reach backend server. Please verify Django is running on port 8000.'
+      message: 'Unable to connect to the server. Please check your connection and try again.'
     };
   }
 }
@@ -671,7 +671,7 @@ export async function adminLogin({ email, password }) {
     return {
       status: 'error',
       code: 'NETWORK_ERROR',
-      message: 'Unable to reach authentication server. Please verify backend is running on port 8000.'
+      message: 'Unable to connect to authentication server. Please try again.'
     };
   }
 }
@@ -1054,7 +1054,7 @@ export async function fetchInventorySummary() {
       return {
         status: 'error',
         code: data.code || `HTTP_${res.status}`,
-        message: data.message || 'Failed to retrieve inventory telemetry.'
+        message: data.message || 'Failed to retrieve inventory data.'
       };
     }
     return data;

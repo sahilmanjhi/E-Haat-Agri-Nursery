@@ -127,11 +127,6 @@ export default function Footer({ onSelectCategory, onOpenOrders }) {
               <li>🌿 Delhi NCR Dispatch Center</li>
               <li>🌿 Central India Botanical Hub</li>
             </ul>
-            <div style={{ marginTop: '16px', display: 'flex', gap: '10px' }}>
-              <span style={{ background: 'rgba(255,255,255,0.1)', padding: '6px 12px', borderRadius: '4px', fontSize: '0.75rem' }}>
-                🔒 256-Bit SSL Encrypted
-              </span>
-            </div>
           </div>
 
         </div>

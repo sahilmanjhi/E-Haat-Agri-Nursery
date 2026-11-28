@@ -355,7 +355,7 @@ export default function AdminOrders({ onLogout, onNavigate }) {
             style={{ display: 'flex', alignItems: 'center', gap: 6 }}
           >
             <RefreshCw size={15} className={refreshing ? 'itmu-spin' : ''} />
-            <span>{refreshing ? 'Syncing...' : 'Sync Orders'}</span>
+            <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
           </button>
         </div>
       }
@@ -416,7 +416,7 @@ export default function AdminOrders({ onLogout, onNavigate }) {
                   Order Management
                 </h1>
                 <p style={{ margin: '3px 0 0 0', fontSize: '0.88rem', color: '#527867' }}>
-                  Live customer order fulfillment, tracking updates, and delivery dispatch telemetry
+                  Live customer order fulfillment, tracking updates, and delivery dispatch
                 </p>
               </div>
             </div>
@@ -1437,9 +1437,6 @@ export default function AdminOrders({ onLogout, onNavigate }) {
                   }}>
                     Update Order Fulfillment
                   </div>
-                  <div style={{ fontSize: '0.76rem', color: '#5C8271' }}>
-                    Instant live sync
-                  </div>
                 </div>
 
                 <form onSubmit={handleUpdateStatus}>
@@ -1836,7 +1833,7 @@ export default function AdminOrders({ onLogout, onNavigate }) {
             <p className="itmu-confirm-modal-desc">
               Are you sure you want to permanently delete order{' '}
               <strong>"{deleteModalOrder.order_id || `#${deleteModalOrder.id}`}"</strong>?
-              This action cannot be undone and will permanently remove this order and its items from the database.
+              This action cannot be undone and will permanently remove this order and its items.
             </p>
 
             <div className="itmu-confirm-modal-preview">

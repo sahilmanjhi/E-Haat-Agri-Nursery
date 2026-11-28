@@ -79,7 +79,7 @@ export default function AdminLogin({ onLoginSuccess }) {
         setErrorMessage(res.message || 'Authentication failed. Please verify credentials.');
       }
     } catch {
-      setErrorMessage('Network connection error. Please verify the backend server is running on port 8000.');
+      setErrorMessage('Network connection error. Please try again.');
     } finally {
       setIsLoading(false);
     }

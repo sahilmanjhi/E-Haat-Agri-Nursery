@@ -43,7 +43,7 @@ import { fetchProducts, fetchCategories, checkBackendHealth, fetchCurrentUser, l
 export default function App() {
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
-  const [backendStatus, setBackendStatus] = useState({ connected: false, message: 'Connecting to Django...' });
+  const [backendStatus, setBackendStatus] = useState({ connected: false, message: '' });
   const [isLoading, setIsLoading] = useState(true);
 
   const [activeCategory, setActiveCategory] = useState('all');

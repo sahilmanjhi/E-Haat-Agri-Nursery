@@ -354,9 +354,8 @@ def health_check(request):
     """Health check endpoint to verify frontend-to-backend connectivity."""
     return JsonResponse({
         'status': 'healthy',
-        'backend': 'Django 6.1',
         'connected': True,
-        'message': 'ITMU E-Haat backend is running and connected successfully!'
+        'message': 'Service operational.'
     })
 
 
@@ -3100,27 +3099,89 @@ def admin_dashboard_stats(request):
     total_categories = Category.objects.count()
     total_customers = User.objects.filter(is_staff=False, is_superuser=False).count()
 
-    # 2. Real Inventory Health from actual Stock records in database
-    in_stock_count = Stock.objects.filter(quantity__gt=0).count()
-    out_of_stock_count = Stock.objects.filter(quantity=0).count()
-    low_stock_count = Stock.objects.filter(quantity__gt=0, quantity__lte=F('reorder_level')).count()
-    total_stock_records = Stock.objects.count()
+    # 2. Real Inventory Health & Low Stock Alerts from actual Stock records in database
+    all_products = list(Product.objects.all().select_related('category').prefetch_related('stocks').order_by('category__name', 'name'))
+    total_products = len(all_products)
+
+    in_stock_items = []
+    low_stock_items = []
+    out_of_stock_items = []
+    alert_items = []
+
+    for p in all_products:
+        p_dict = p.to_dict()
+        qty = p_dict.get('stockQuantity', 25)
+        reorder = p_dict.get('reorderLevel', 5)
+        is_instock = getattr(p, 'in_stock', True) and qty > 0
+
+        alert_item = {
+            'id': p.id,
+            'rawId': p.id,
+            'name': p.name,
+            'botanical_name': p.botanical_name or '',
+            'botanicalName': p.botanical_name or '',
+            'category': p.category.name if p.category else 'General',
+            'image': p._get_image_url(p.image) or '/images/placeholder_plant.png',
+            'current_stock': qty,
+            'stockQuantity': qty,
+            'quantity': qty,
+            'reorder_level': reorder,
+            'reorderLevel': reorder,
+            'in_stock': is_instock,
+            'inStock': is_instock,
+            'price': float(p.price),
+        }
+
+        if not is_instock or qty <= 0:
+            alert_item['status'] = 'Out of Stock'
+            alert_item['stockStatus'] = 'Out of Stock'
+            alert_item['stock_status'] = 'Out of Stock'
+            out_of_stock_items.append(alert_item)
+            alert_items.append(alert_item)
+        elif qty <= reorder:
+            alert_item['status'] = 'Low Stock'
+            alert_item['stockStatus'] = 'Low Stock'
+            alert_item['stock_status'] = 'Low Stock'
+            low_stock_items.append(alert_item)
+            alert_items.append(alert_item)
+        else:
+            in_stock_items.append(p_dict)
+
+    # Sort alert items: Out of Stock first, then lowest stock quantities
+    alert_items.sort(key=lambda x: (0 if x['status'] == 'Out of Stock' else 1, x['current_stock']))
+    for idx, item in enumerate(alert_items, start=1):
+        item['num'] = idx
+
+    in_stock_count = len(in_stock_items)
+    out_of_stock_count = len(out_of_stock_items)
+    low_stock_count = len(low_stock_items)
+    total_stock_records = len(all_products)
     health_percentage = round((in_stock_count / total_stock_records * 100), 1) if total_stock_records > 0 else 100.0
 
-    # 3. Real Category-wise distribution from Category & Product tables
+    # 3. Real Category-wise distribution matching inventory_summary
     cat_distribution = []
-    categories = list(Category.objects.annotate(prods_count=Count('products')).order_by('name'))
+    categories = list(Category.objects.all().order_by('name'))
     total_categories = len(categories)
     for cat in categories:
-        prods_count = getattr(cat, 'prods_count', 0)
+        cat_prods = [p for p in all_products if p.category_id == cat.id]
+        cat_units = sum(p.to_dict().get('stockQuantity', 25) for p in cat_prods)
+        cat_instock = sum(1 for p in cat_prods if p.to_dict().get('inStock', True) and p.to_dict().get('stockQuantity', 25) > p.to_dict().get('reorderLevel', 5))
+        cat_lowstock = sum(1 for p in cat_prods if 0 < p.to_dict().get('stockQuantity', 25) <= p.to_dict().get('reorderLevel', 5))
+        cat_outofstock = sum(1 for p in cat_prods if not p.to_dict().get('inStock', True) or p.to_dict().get('stockQuantity', 25) <= 0)
+
         cat_distribution.append({
+            'id': cat.id,
             'name': cat.name,
-            'total_products': prods_count,
-            'in_stock': prods_count
+            'total_varieties': len(cat_prods),
+            'total_products': len(cat_prods),
+            'total_units': cat_units,
+            'in_stock': cat_instock,
+            'low_stock': cat_lowstock,
+            'out_of_stock': cat_outofstock
         })
 
-    # 4. Low stock / replenishment alerts
-    alert_items = []
+    # 4. Low stock count for top alerts
+    # alert_items is already populated above from real database stock records
 
     # 5. Top Popular Catalog Products based on actual reviews_count & rating in Product table
     top_products = []
@@ -3160,14 +3221,15 @@ def admin_dashboard_stats(request):
             'botanical_name': p.botanical_name or '',
             'category': p.category.name if p.category else 'General',
             'price': float(p.price),
-            'in_stock': getattr(p, 'in_stock', True),
+            'in_stock': p.to_dict().get('inStock', True),
             'rating': p.rating,
             'reviews_count': p.reviews_count,
             'image': p._get_image_url(p.image) or '/images/placeholder_plant.png',
             'tag': p.tag or '',
-            'stock_status': 'In Stock' if p.in_stock else 'Out of Stock'
+            'current_stock': p.to_dict().get('stockQuantity', 25),
+            'stock_status': p.to_dict().get('stockStatus', 'In Stock')
         }
-        for p in Product.objects.all().select_related('category').prefetch_related('stocks').order_by('-created_at')
+        for p in all_products
     ]
 
     # 8. Orders and Revenue from real Order table
@@ -3231,7 +3293,7 @@ def admin_dashboard_stats(request):
             'average_order_value': round(avg_order_value, 2),
             'points': chart_points,
             'has_data': total_orders > 0,
-            'message': 'Real-time sales & order telemetry from database.' if total_orders > 0 else 'No customer order transactions recorded in the database yet.'
+            'message': 'Sales and order activity available.' if total_orders > 0 else 'No customer orders recorded yet.'
         }
     })
 
