@@ -18,7 +18,7 @@ import {
   RefreshCw
 } from 'lucide-react';
 import confetti from 'canvas-confetti';
-import { submitOrder } from '../services/api';
+import { submitOrder, fetchPincodeDetails } from '../services/api';
 
 export default function CheckoutModal({ 
   isOpen, 
@@ -34,10 +34,10 @@ export default function CheckoutModal({
     name: user?.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : (user?.username || ''),
     phone: user?.phone_number || user?.profile?.phone_number || '',
     email: user?.email || '',
-    pincode: '400001',
-    address: 'Green Meadows, Campus Road',
-    city: 'Gwalior',
-    state: 'Madhya Pradesh',
+    pincode: user?.pincode || '',
+    address: user?.address || '',
+    city: user?.city || '',
+    state: user?.state || '',
     paymentMethod: 'upi'
   });
 
@@ -49,6 +49,11 @@ export default function CheckoutModal({
   const [errorMessage, setErrorMessage] = useState('');
   const [copiedOrderId, setCopiedOrderId] = useState(false);
 
+  // Dynamic PIN Code Lookup State
+  const [isFetchingPincode, setIsFetchingPincode] = useState(false);
+  const [pincodeDetected, setPincodeDetected] = useState(null);
+  const [pincodeMessage, setPincodeMessage] = useState('');
+
   // RESET STATE COMPLETELY EVERY TIME THE MODAL OPENS
   // This guarantees that placing one order never locks or interferes with subsequent orders!
   useEffect(() => {
@@ -57,20 +62,40 @@ export default function CheckoutModal({
       setErrorMessage('');
       setIsSubmitting(false);
       setCopiedOrderId(false);
-      // Retain or refresh user details
+      setPincodeMessage('');
+      // Populate and retain user details from customer account
       if (user) {
+        const uName = (user.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : user.username) || '';
+        const uPhone = user.phone_number || user.profile?.phone_number || '';
+        const uEmail = user.email || '';
+        const uAddr = user.address || '';
+        const uCity = user.city || '';
+        const uState = user.state || '';
+        const uPin = user.pincode || '';
+
         setFormData(prev => ({
           ...prev,
-          name: (user.first_name ? `${user.first_name} ${user.last_name || ''}`.trim() : user.username) || prev.name,
-          phone: user.phone_number || user.profile?.phone_number || prev.phone,
-          email: user.email || prev.email
+          name: uName || prev.name,
+          phone: uPhone || prev.phone,
+          email: uEmail || prev.email,
+          address: uAddr || prev.address,
+          city: uCity || prev.city,
+          state: uState || prev.state,
+          pincode: uPin || prev.pincode
         }));
+
+        if (uPin && (uCity || uState)) {
+          setPincodeDetected({ city: uCity, state: uState });
+        }
       }
     } else {
       // Clean up on close so next open starts fresh
       setStep(1);
       setErrorMessage('');
       setIsSubmitting(false);
+      setIsFetchingPincode(false);
+      setPincodeDetected(null);
+      setPincodeMessage('');
     }
   }, [isOpen, user]);
 
@@ -78,6 +103,42 @@ export default function CheckoutModal({
 
   const handleChange = (e) => {
     setFormData({ ...formData, [e.target.name]: e.target.value });
+  };
+
+  const handlePincodeChange = async (e) => {
+    const rawVal = e.target.value;
+    const cleanPin = rawVal.replace(/\D/g, '').slice(0, 6);
+    setFormData(prev => ({ ...prev, pincode: cleanPin }));
+    setPincodeMessage('');
+
+    if (cleanPin.length === 6) {
+      setIsFetchingPincode(true);
+      try {
+        const res = await fetchPincodeDetails(cleanPin);
+        if (res && res.city && res.state) {
+          setFormData(prev => ({
+            ...prev,
+            city: res.city,
+            state: res.state
+          }));
+          setPincodeDetected(res);
+          setPincodeMessage(`Location detected: ${res.city}, ${res.state}`);
+        } else {
+          setPincodeDetected(null);
+          setPincodeMessage('Location not recognized. Please confirm City and State.');
+        }
+      } catch (err) {
+        setPincodeDetected(null);
+        setPincodeMessage('Could not fetch location details.');
+      } finally {
+        setIsFetchingPincode(false);
+      }
+    } else {
+      setPincodeDetected(null);
+      if (cleanPin.length > 0 && cleanPin.length < 6) {
+        setPincodeMessage(`Enter 6 digits (${cleanPin.length}/6)`);
+      }
+    }
   };
 
   const handleCopyOrderId = (idToCopy) => {
@@ -300,12 +361,59 @@ export default function CheckoutModal({
                   required
                   value={formData.address} 
                   onChange={handleChange}
-                  placeholder="Flat/House no., Building, Street"
+                  placeholder="Flat/House no., Building, Street, Area"
                   style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: '0.9rem' }}
                 />
               </div>
 
               <div className="checkout-form-grid-3" style={{ gap: '14px', marginBottom: '22px' }}>
+                <div>
+                  <label style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontSize: '0.8rem', fontWeight: '700', color: '#475569', marginBottom: '4px' }}>
+                    <span>PIN Code *</span>
+                    {isFetchingPincode && (
+                      <span style={{ fontSize: '0.72rem', color: '#0A4C36', display: 'flex', alignItems: 'center', gap: 3 }}>
+                        <RefreshCw size={11} className="itmu-spin" /> Fetching...
+                      </span>
+                    )}
+                  </label>
+                  <input 
+                    type="text" 
+                    name="pincode" 
+                    required
+                    maxLength={6}
+                    value={formData.pincode} 
+                    onChange={handlePincodeChange}
+                    placeholder="6-digit PIN"
+                    style={{
+                      width: '100%',
+                      padding: '10px 12px',
+                      borderRadius: '8px',
+                      border: pincodeDetected ? '1.5px solid #00B566' : '1.5px solid #CBD5E1',
+                      fontSize: '0.9rem',
+                      background: pincodeDetected ? '#F4FBF7' : '#FFFFFF'
+                    }}
+                  />
+                  {pincodeDetected && (
+                    <div style={{
+                      marginTop: 4,
+                      fontSize: '0.72rem',
+                      color: '#0A4C36',
+                      display: 'flex',
+                      alignItems: 'center',
+                      gap: 4,
+                      fontWeight: 600
+                    }}>
+                      <CheckCircle size={12} color="#00B566" />
+                      <span>{pincodeDetected.city}, {pincodeDetected.state}</span>
+                    </div>
+                  )}
+                  {!pincodeDetected && pincodeMessage && (
+                    <div style={{ marginTop: 4, fontSize: '0.72rem', color: '#64748B' }}>
+                      {pincodeMessage}
+                    </div>
+                  )}
+                </div>
+
                 <div>
                   <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: '700', color: '#475569', marginBottom: '4px' }}>
                     City *
@@ -316,9 +424,11 @@ export default function CheckoutModal({
                     required
                     value={formData.city} 
                     onChange={handleChange}
+                    placeholder="City / District"
                     style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: '0.9rem' }}
                   />
                 </div>
+
                 <div>
                   <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: '700', color: '#475569', marginBottom: '4px' }}>
                     State *
@@ -329,20 +439,7 @@ export default function CheckoutModal({
                     required
                     value={formData.state} 
                     onChange={handleChange}
-                    style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: '0.9rem' }}
-                  />
-                </div>
-                <div>
-                  <label style={{ display: 'block', fontSize: '0.8rem', fontWeight: '700', color: '#475569', marginBottom: '4px' }}>
-                    Pincode *
-                  </label>
-                  <input 
-                    type="text" 
-                    name="pincode" 
-                    required
-                    maxLength={6}
-                    value={formData.pincode} 
-                    onChange={handleChange}
+                    placeholder="State"
                     style={{ width: '100%', padding: '10px 12px', borderRadius: '8px', border: '1.5px solid #CBD5E1', fontSize: '0.9rem' }}
                   />
                 </div>

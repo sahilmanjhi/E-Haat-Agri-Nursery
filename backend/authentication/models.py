@@ -406,6 +406,10 @@ class UserProfile(models.Model):
         related_name='user_profiles'
     )
     phone_number = models.CharField(max_length=20, blank=True, null=True, db_index=True)
+    address = models.TextField(blank=True, null=True)
+    city = models.CharField(max_length=100, blank=True, null=True)
+    state = models.CharField(max_length=100, blank=True, null=True)
+    pincode = models.CharField(max_length=20, blank=True, null=True)
 
     objects = models.Manager()
 
@@ -448,6 +452,10 @@ class Order(models.Model):
     total_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
     status = models.CharField(max_length=50, choices=STATUS_CHOICES, default='Pending')
     shipping_address = models.TextField(blank=True, null=True)
+    address = models.TextField(blank=True, null=True)
+    city = models.CharField(max_length=100, blank=True, null=True)
+    state = models.CharField(max_length=100, blank=True, null=True)
+    pincode = models.CharField(max_length=20, blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     objects = models.Manager()
@@ -497,8 +505,13 @@ class Order(models.Model):
                     item_list = []
         created_at_dt = getattr(self, 'created_at', None)
         if hasattr(created_at_dt, 'strftime'):
-            formatted_dt = created_at_dt.strftime('%d %b %Y, %I:%M %p')
-            created_at_iso = created_at_dt.strftime('%Y-%m-%d %H:%M:%S')
+            from django.utils import timezone
+            try:
+                local_dt = timezone.localtime(created_at_dt)
+            except Exception:
+                local_dt = created_at_dt
+            formatted_dt = local_dt.strftime('%d %b %Y, %I:%M %p')
+            created_at_iso = local_dt.strftime('%Y-%m-%d %H:%M:%S')
         else:
             formatted_dt = str(created_at_dt or '')
             created_at_iso = str(created_at_dt or '')
@@ -538,6 +551,30 @@ class Order(models.Model):
         ord_num = str(getattr(self, 'order_number', order_pk))
         ship_addr = str(getattr(self, 'shipping_address', '') or '')
 
+        ord_addr = getattr(self, 'address', '') or ''
+        ord_city = getattr(self, 'city', '') or ''
+        ord_state = getattr(self, 'state', '') or ''
+        ord_pin = getattr(self, 'pincode', '') or ''
+
+        # Dynamic fallback parsing from shipping_address if fields are blank
+        if not ord_pin and ship_addr:
+            import re
+            m = re.search(r'\b([1-9][0-9]{5})\b', ship_addr)
+            if m:
+                ord_pin = m.group(1)
+        if not ord_addr and ship_addr:
+            clean_s = ship_addr.split('(Phone:')[0].split('[Email:')[0].strip()
+            ord_addr = clean_s
+
+        delivery_display = ord_addr or ship_addr or 'No address provided'
+        if ord_city or ord_state or ord_pin:
+            loc_parts = [p for p in [ord_city, ord_state] if p]
+            loc_str = ', '.join(loc_parts)
+            if ord_pin:
+                loc_str = f"{loc_str} - {ord_pin}" if loc_str else ord_pin
+            if loc_str and loc_str not in delivery_display:
+                delivery_display = f"{delivery_display}, {loc_str}"
+
         return {
             'id': order_pk,
             'rawId': order_pk,
@@ -554,13 +591,14 @@ class Order(models.Model):
             'customerEmail': cust_email,
             'customer_phone': cust_phone,
             'customerPhone': cust_phone,
-            'shipping_address': ship_addr,
-            'shippingAddress': ship_addr,
-            'delivery_address': ship_addr,
-            'deliveryAddress': ship_addr,
-            'city': 'Gwalior',
-            'state': 'Madhya Pradesh',
-            'pincode': '',
+            'shipping_address': ship_addr or delivery_display,
+            'shippingAddress': ship_addr or delivery_display,
+            'delivery_address': delivery_display,
+            'deliveryAddress': delivery_display,
+            'address': ord_addr,
+            'city': ord_city,
+            'state': ord_state,
+            'pincode': ord_pin,
             'payment_method': 'Online',
             'paymentMethod': 'Online',
             'payment_status': 'paid',

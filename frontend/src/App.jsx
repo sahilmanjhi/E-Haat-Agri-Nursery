@@ -23,6 +23,8 @@ import AdminCategoriesList from './pages/AdminCategoriesList';
 import AdminInventory from './pages/AdminInventory';
 import AdminOrders from './pages/AdminOrders';
 import AdminCustomers from './pages/AdminCustomers';
+import AdminReports from './pages/AdminReports';
+import AdminSettings from './pages/AdminSettings';
 
 
 // 5 Main Landing Sections 
@@ -473,6 +475,30 @@ export default function App() {
   if (currentPath === '/admin/customers' || currentPath.startsWith('/admin/customers')) {
     return (
       <AdminCustomers
+        onNavigate={navigate}
+        onLogout={() => {
+          navigate('/admin/login');
+        }}
+      />
+    );
+  }
+
+  // Route for Analytics & Reports (/admin/reports)
+  if (currentPath === '/admin/reports' || currentPath.startsWith('/admin/reports')) {
+    return (
+      <AdminReports
+        onNavigate={navigate}
+        onLogout={() => {
+          navigate('/admin/login');
+        }}
+      />
+    );
+  }
+
+  // Route for Store & System Settings (/admin/settings)
+  if (currentPath === '/admin/settings' || currentPath.startsWith('/admin/settings')) {
+    return (
+      <AdminSettings
         onNavigate={navigate}
         onLogout={() => {
           navigate('/admin/login');

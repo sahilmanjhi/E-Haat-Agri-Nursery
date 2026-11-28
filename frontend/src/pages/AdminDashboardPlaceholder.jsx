@@ -10,7 +10,7 @@ import {
   CheckCircle2,
   Lock
 } from 'lucide-react';
-import { adminVerifySession, logoutUser } from '../services/api';
+import { adminVerifySession, adminLogout } from '../services/api';
 
 export default function AdminDashboardPlaceholder({ onLogout }) {
   const [adminUser, setAdminUser] = useState(null);
@@ -39,7 +39,7 @@ export default function AdminDashboardPlaceholder({ onLogout }) {
   }, []);
 
   const handleSignOut = async () => {
-    await logoutUser();
+    await adminLogout();
     if (onLogout) {
       onLogout();
     } else {

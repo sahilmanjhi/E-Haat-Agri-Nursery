@@ -1,37 +1,87 @@
 import { PRODUCTS as FALLBACK_PRODUCTS, CATEGORIES as FALLBACK_CATEGORIES } from '../data/products';
 
 const API_BASE = '/api';
-const AUTH_TOKEN_KEY = 'itmu_auth_token';
+const CUSTOMER_AUTH_TOKEN_KEY = 'itmu_customer_token';
+const ADMIN_AUTH_TOKEN_KEY = 'itmu_admin_token';
 
 /**
- * JWT Bearer token helpers for persistent cross-origin & cross-tab authentication
+ * Customer JWT Bearer token helpers (strictly isolated from admin portal)
  */
-export function getAuthToken() {
+export function getCustomerAuthToken() {
   if (typeof window === 'undefined') return null;
-  return localStorage.getItem(AUTH_TOKEN_KEY) || null;
+  return localStorage.getItem(CUSTOMER_AUTH_TOKEN_KEY) || null;
 }
 
-export function setAuthToken(token) {
+export function setCustomerAuthToken(token) {
   if (typeof window === 'undefined') return;
   if (token) {
-    localStorage.setItem(AUTH_TOKEN_KEY, token);
+    localStorage.setItem(CUSTOMER_AUTH_TOKEN_KEY, token);
   } else {
-    localStorage.removeItem(AUTH_TOKEN_KEY);
+    localStorage.removeItem(CUSTOMER_AUTH_TOKEN_KEY);
   }
 }
 
-export function removeAuthToken() {
+export function removeCustomerAuthToken() {
   if (typeof window === 'undefined') return;
-  localStorage.removeItem(AUTH_TOKEN_KEY);
+  localStorage.removeItem(CUSTOMER_AUTH_TOKEN_KEY);
+  localStorage.removeItem('itmu_auth_token');
 }
 
-export function getAuthHeaders(headers = {}) {
+export function getCustomerAuthHeaders(headers = {}) {
   const merged = { ...headers };
-  const token = getAuthToken();
+  const token = getCustomerAuthToken();
   if (token) {
     merged['Authorization'] = `Bearer ${token}`;
   }
   return merged;
+}
+
+/**
+ * Administrator JWT Bearer token helpers (strictly isolated from customer storefront)
+ */
+export function getAdminAuthToken() {
+  if (typeof window === 'undefined') return null;
+  return localStorage.getItem(ADMIN_AUTH_TOKEN_KEY) || null;
+}
+
+export function setAdminAuthToken(token) {
+  if (typeof window === 'undefined') return;
+  if (token) {
+    localStorage.setItem(ADMIN_AUTH_TOKEN_KEY, token);
+  } else {
+    localStorage.removeItem(ADMIN_AUTH_TOKEN_KEY);
+  }
+}
+
+export function removeAdminAuthToken() {
+  if (typeof window === 'undefined') return;
+  localStorage.removeItem(ADMIN_AUTH_TOKEN_KEY);
+}
+
+export function getAdminAuthHeaders(headers = {}) {
+  const merged = { ...headers };
+  const token = getAdminAuthToken();
+  if (token) {
+    merged['Authorization'] = `Bearer ${token}`;
+  }
+  return merged;
+}
+
+// Backward-compatible helpers defaulting to customer authentication
+export function getAuthToken() {
+  return getCustomerAuthToken();
+}
+
+export function setAuthToken(token) {
+  setCustomerAuthToken(token);
+}
+
+export function removeAuthToken() {
+  removeCustomerAuthToken();
+}
+
+export function getAuthHeaders(headers = {}) {
+  return getCustomerAuthHeaders(headers);
 }
 
 // Cross-tab broadcast channel for instantaneous zero-latency synchronization
@@ -489,10 +539,10 @@ export async function resetPassword({ email, code, new_password }) {
  */
 export async function logoutUser() {
   try {
-    removeAuthToken();
+    removeCustomerAuthToken();
     const res = await fetch(`${API_BASE}/auth/logout/`, {
       method: 'POST',
-      headers: getAuthHeaders(),
+      headers: getCustomerAuthHeaders(),
       credentials: 'include'
     });
     return await res.json().catch(() => ({ status: 'success' }));
@@ -502,18 +552,75 @@ export async function logoutUser() {
 }
 
 /**
- * Get the currently authenticated user (session-based or JWT Bearer).
+ * Get the currently authenticated customer user (session-based or JWT Bearer).
+ * Admin accounts are strictly filtered out to preserve complete separation.
  */
 export async function fetchCurrentUser() {
   try {
     const res = await fetch(`${API_BASE}/auth/me/`, {
-      headers: getAuthHeaders(),
+      headers: getCustomerAuthHeaders(),
       credentials: 'include'
     });
+    if (!res.ok) {
+      if (typeof window !== 'undefined' && res.status === 401) {
+        localStorage.removeItem('itmu_auth_token');
+      }
+      return null;
+    }
+    const data = await res.json();
+    if (data.status === 'success' && data.user) {
+      // Defense in depth: Never treat an admin account as a customer on the public storefront
+      const isAdm = Boolean(data.user.is_staff || data.user.is_superuser || (data.user.role || '').toLowerCase() === 'admin');
+      if (isAdm) {
+        if (typeof window !== 'undefined') {
+          localStorage.removeItem('itmu_auth_token');
+          localStorage.removeItem(CUSTOMER_AUTH_TOKEN_KEY);
+        }
+        return null;
+      }
+      return data.user;
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Look up location (City/District and State) for a 6-digit Indian PIN code.
+ */
+export async function fetchPincodeDetails(pin) {
+  const cleanPin = String(pin || '').replace(/\D/g, '');
+  if (cleanPin.length !== 6) return null;
+  try {
+    const res = await fetch(`${API_BASE}/pincode/${cleanPin}/`);
     if (!res.ok) return null;
     const data = await res.json();
+    if (data.status === 'success' && data.city && data.state) {
+      return data;
+    }
+  } catch (err) {
+    console.warn('[Pincode] Fetch failed:', err);
+  }
+  return null;
+}
+
+/**
+ * Update authenticated user profile (address, city, state, pincode, phone).
+ */
+export async function updateUserProfile(profileData) {
+  try {
+    const res = await fetch(`${API_BASE}/auth/profile/`, {
+      method: 'POST',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      credentials: 'include',
+      body: JSON.stringify(profileData)
+    });
+    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    const data = await res.json();
     return data.user || null;
-  } catch {
+  } catch (err) {
+    console.warn('[Backend] Update user profile failed:', err.message);
     return null;
   }
 }
@@ -572,7 +679,7 @@ export async function adminLogin({ email, password }) {
       };
     }
     if (data.token || data.access) {
-      setAuthToken(data.token || data.access);
+      setAdminAuthToken(data.token || data.access);
     }
     return data;
   } catch (err) {
@@ -585,12 +692,29 @@ export async function adminLogin({ email, password }) {
 }
 
 /**
+ * Log out administrator session (strictly isolated from customer storefront).
+ */
+export async function adminLogout() {
+  try {
+    removeAdminAuthToken();
+    const res = await fetch(`${API_BASE}/auth/admin/logout/`, {
+      method: 'POST',
+      headers: getAdminAuthHeaders(),
+      credentials: 'include'
+    });
+    return await res.json().catch(() => ({ status: 'success' }));
+  } catch {
+    return { status: 'success' };
+  }
+}
+
+/**
  * Verify active administrator session.
  */
 export async function adminVerifySession() {
   try {
     const res = await fetch(`${API_BASE}/auth/admin/verify/`, {
-      headers: getAuthHeaders(),
+      headers: getAdminAuthHeaders(),
       credentials: 'include',
     });
     if (!res.ok) {
@@ -616,7 +740,7 @@ export async function adminVerifySession() {
 export async function fetchAdminDashboardStats(range = '7d') {
   try {
     const res = await fetch(`${API_BASE}/auth/admin/dashboard-stats/?range=${encodeURIComponent(range)}`, {
-      headers: getAuthHeaders(),
+      headers: getAdminAuthHeaders(),
       credentials: 'include',
     });
     const data = await res.json().catch(() => ({}));
@@ -650,7 +774,7 @@ export async function fetchAdminProducts({ category = 'all', inStock = 'all', ta
     if (sort) params.append('sort', sort);
 
     const res = await fetch(`${API_BASE}/products/?${params.toString()}`, {
-      headers: getAuthHeaders(),
+      headers: getAdminAuthHeaders(),
       credentials: 'include',
     });
     const data = await res.json().catch(() => ({}));
@@ -677,7 +801,7 @@ export async function fetchAdminProducts({ category = 'all', inStock = 'all', ta
 export async function fetchProductDetail(id) {
   try {
     const res = await fetch(`${API_BASE}/products/${id}/`, {
-      headers: getAuthHeaders(),
+      headers: getAdminAuthHeaders(),
       credentials: 'include',
     });
     const data = await res.json().catch(() => ({}));
@@ -703,7 +827,7 @@ export async function createProduct(productData) {
   try {
     const res = await fetch(`${API_BASE}/products/`, {
       method: 'POST',
-      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: JSON.stringify(productData),
     });
@@ -734,7 +858,7 @@ export async function updateProduct(id, productData) {
   try {
     const res = await fetch(`${API_BASE}/products/${id}/`, {
       method: 'POST', // Django handles POST/PUT with @csrf_exempt
-      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: JSON.stringify(productData),
     });
@@ -765,7 +889,7 @@ export async function deleteProduct(id) {
   try {
     const res = await fetch(`${API_BASE}/products/${id}/`, {
       method: 'DELETE',
-      headers: getAuthHeaders(),
+      headers: getAdminAuthHeaders(),
       credentials: 'include',
     });
     const data = await res.json().catch(() => ({}));
@@ -794,7 +918,7 @@ export async function toggleProductStock(id, inStock = null) {
   try {
     const res = await fetch(`${API_BASE}/products/${id}/toggle-stock/`, {
       method: 'POST',
-      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: inStock !== null ? JSON.stringify({ in_stock: inStock }) : undefined,
     });
@@ -823,7 +947,7 @@ export async function toggleProductStock(id, inStock = null) {
 export async function fetchAdminCategories() {
   try {
     const res = await fetch(`${API_BASE}/categories/`, {
-      headers: getAuthHeaders(),
+      headers: getAdminAuthHeaders(),
       credentials: 'include',
     });
     const data = await res.json().catch(() => ({}));
@@ -849,7 +973,7 @@ export async function createCategory({ name, description }) {
   try {
     const res = await fetch(`${API_BASE}/categories/`, {
       method: 'POST',
-      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: JSON.stringify({ name, description }),
     });
@@ -879,7 +1003,7 @@ export async function updateCategory(id, { name, description }) {
   try {
     const res = await fetch(`${API_BASE}/categories/${id}/`, {
       method: 'POST', // Django handles POST/PUT/PATCH with csrf_exempt
-      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: JSON.stringify({ name, description }),
     });
@@ -909,7 +1033,7 @@ export async function deleteCategory(id) {
   try {
     const res = await fetch(`${API_BASE}/categories/${id}/`, {
       method: 'DELETE',
-      headers: getAuthHeaders(),
+      headers: getAdminAuthHeaders(),
       credentials: 'include',
     });
     const data = await res.json().catch(() => ({}));
@@ -937,7 +1061,7 @@ export async function deleteCategory(id) {
 export async function fetchInventorySummary() {
   try {
     const res = await fetch(`${API_BASE}/inventory/summary/`, {
-      headers: getAuthHeaders(),
+      headers: getAdminAuthHeaders(),
       credentials: 'include',
     });
     const data = await res.json().catch(() => ({}));
@@ -965,7 +1089,7 @@ export async function updateInventoryStock(id, payload = {}) {
   try {
     const res = await fetch(`${API_BASE}/inventory/${id}/update-stock/`, {
       method: 'POST',
-      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: JSON.stringify(payload),
     });
@@ -996,7 +1120,7 @@ export async function batchRestockInventory(payload = {}) {
   try {
     const res = await fetch(`${API_BASE}/inventory/batch-restock/`, {
       method: 'POST',
-      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: JSON.stringify(payload),
     });
@@ -1030,7 +1154,7 @@ export async function fetchAdminOrders({ status = 'all', search = '', sort = '-c
     if (sort) params.append('sort', sort);
 
     const res = await fetch(`${API_BASE}/admin/orders/?${params.toString()}`, {
-      headers: getAuthHeaders(),
+      headers: getAdminAuthHeaders(),
       credentials: 'include'
     });
     const data = await res.json().catch(() => ({}));
@@ -1057,7 +1181,7 @@ export async function fetchAdminOrders({ status = 'all', search = '', sort = '-c
 export async function fetchAdminOrderDetail(id) {
   try {
     const res = await fetch(`${API_BASE}/admin/orders/${id}/`, {
-      headers: getAuthHeaders(),
+      headers: getAdminAuthHeaders(),
       credentials: 'include'
     });
     const data = await res.json().catch(() => ({}));
@@ -1085,7 +1209,7 @@ export async function updateAdminOrderStatus(id, payload = {}) {
   try {
     const res = await fetch(`${API_BASE}/admin/orders/${id}/update-status/`, {
       method: 'POST',
-      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: JSON.stringify(payload)
     });
@@ -1114,7 +1238,7 @@ export async function deleteAdminOrder(id) {
   try {
     const res = await fetch(`${API_BASE}/admin/orders/${id}/delete/`, {
       method: 'DELETE',
-      headers: getAuthHeaders(),
+      headers: getAdminAuthHeaders(),
       credentials: 'include'
     });
     const data = await res.json().catch(() => ({}));
@@ -1147,7 +1271,7 @@ export async function fetchAdminCustomers({ search = '', status = 'all', sort = 
     if (sort) params.append('sort', sort);
 
     const res = await fetch(`${API_BASE}/admin/customers/?${params.toString()}`, {
-      headers: getAuthHeaders(),
+      headers: getAdminAuthHeaders(),
       credentials: 'include'
     });
     const data = await res.json().catch(() => ({}));
@@ -1174,7 +1298,7 @@ export async function fetchAdminCustomers({ search = '', status = 'all', sort = 
 export async function fetchAdminCustomerDetail(id) {
   try {
     const res = await fetch(`${API_BASE}/admin/customers/${id}/`, {
-      headers: getAuthHeaders(),
+      headers: getAdminAuthHeaders(),
       credentials: 'include'
     });
     const data = await res.json().catch(() => ({}));
@@ -1202,7 +1326,7 @@ export async function toggleAdminCustomerStatus(id) {
   try {
     const res = await fetch(`${API_BASE}/admin/customers/${id}/toggle-status/`, {
       method: 'POST',
-      headers: getAuthHeaders(),
+      headers: getAdminAuthHeaders(),
       credentials: 'include'
     });
     const data = await res.json().catch(() => ({}));
@@ -1230,7 +1354,7 @@ export async function createAdminCustomer(payload = {}) {
   try {
     const res = await fetch(`${API_BASE}/admin/customers/create/`, {
       method: 'POST',
-      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      headers: getAdminAuthHeaders({ 'Content-Type': 'application/json' }),
       credentials: 'include',
       body: JSON.stringify(payload)
     });
@@ -1259,7 +1383,7 @@ export async function deleteAdminCustomer(id) {
   try {
     const res = await fetch(`${API_BASE}/admin/customers/${id}/delete/`, {
       method: 'DELETE',
-      headers: getAuthHeaders(),
+      headers: getAdminAuthHeaders(),
       credentials: 'include'
     });
     const data = await res.json().catch(() => ({}));

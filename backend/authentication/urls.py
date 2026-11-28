@@ -21,6 +21,9 @@ urlpatterns = [
     path('cart/items/<int:item_id>/delete/', views.cart_item_detail, name='cart_item_delete'),
     path('cart/clear/', views.cart_clear, name='cart_clear'),
 
+    # Location & Pincode lookup
+    path('pincode/<str:pincode>/', views.pincode_lookup, name='pincode_lookup'),
+
     # Customer orders
     path('orders/', views.create_order, name='create_order'),
     path('orders/<str:order_number>/', views.customer_order_detail, name='customer_order_detail'),
@@ -32,10 +35,12 @@ urlpatterns = [
     path('auth/reset-password/', views.reset_password, name='reset_password'),
     path('auth/logout/', views.logout_user, name='logout_user'),
     path('auth/me/', views.current_user, name='current_user'),
+    path('auth/profile/', views.customer_profile, name='customer_profile'),
 
     # Admin portal authentication & dashboard
     path('auth/admin/login/', views.admin_login, name='admin_login'),
     path('auth/admin/verify/', views.admin_verify, name='admin_verify'),
+    path('auth/admin/logout/', views.admin_logout, name='admin_logout'),
     path('auth/admin/dashboard-stats/', views.admin_dashboard_stats, name='admin_dashboard_stats'),
     path('admin/orders/', views.admin_orders_list, name='admin_orders_list'),
     path('admin/orders/<str:pk>/', views.admin_order_detail, name='admin_order_detail'),

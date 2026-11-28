@@ -18,7 +18,7 @@ import {
   ExternalLink,
   Plus
 } from 'lucide-react';
-import { adminVerifySession, logoutUser } from '../services/api';
+import { adminVerifySession, adminLogout } from '../services/api';
 
 export default function AdminLayout({
   activeNav = 'products',
@@ -73,7 +73,7 @@ export default function AdminLayout({
 
   const handleSignOut = async () => {
     try {
-      await logoutUser();
+      await adminLogout();
     } catch (e) {
       console.error(e);
     } finally {

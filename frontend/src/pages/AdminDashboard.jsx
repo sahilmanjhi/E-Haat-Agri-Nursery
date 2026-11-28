@@ -32,7 +32,7 @@ import {
   Sparkles,
   ShoppingBag
 } from 'lucide-react';
-import { adminVerifySession, fetchAdminDashboardStats, logoutUser } from '../services/api';
+import { adminVerifySession, fetchAdminDashboardStats, adminLogout } from '../services/api';
 
 export default function AdminDashboard({ onLogout, onNavigate }) {
   // Session & Auth
@@ -124,7 +124,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
   // Logout handler
   const handleSignOut = async () => {
     try {
-      await logoutUser();
+      await adminLogout();
     } catch (e) {
       console.error(e);
     } finally {
@@ -185,6 +185,20 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
         onNavigate('/admin/customers');
       } else {
         window.history.pushState({}, '', '/admin/customers');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }
+    } else if (id === 'reports') {
+      if (onNavigate) {
+        onNavigate('/admin/reports');
+      } else {
+        window.history.pushState({}, '', '/admin/reports');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }
+    } else if (id === 'settings') {
+      if (onNavigate) {
+        onNavigate('/admin/settings');
+      } else {
+        window.history.pushState({}, '', '/admin/settings');
         window.dispatchEvent(new PopStateEvent('popstate'));
       }
     } else {
@@ -299,8 +313,8 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
           <h2>Access Denied</h2>
           <p>{accessMessage || 'You must be logged in as an authorized administrator to view this portal.'}</p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 20 }}>
-            <button
-              type="button"
+            <button 
+              type="button" 
               className="itmu-btn-green"
               onClick={() => {
                 if (onLogout) onLogout();

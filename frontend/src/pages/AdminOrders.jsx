@@ -959,7 +959,7 @@ export default function AdminOrders({ onLogout, onNavigate }) {
                               </a>
                             </div>
                           )}
-                          {ord.city && (
+                          {(ord.city || ord.delivery_address) && (
                             <div style={{
                               display: 'inline-flex',
                               alignItems: 'center',
@@ -972,7 +972,10 @@ export default function AdminOrders({ onLogout, onNavigate }) {
                               borderRadius: 4
                             }}>
                               <MapPin size={11} />
-                              <span>{ord.city}{ord.state ? `, ${ord.state}` : ''}</span>
+                              <span>
+                                {ord.city ? `${ord.city}${ord.state ? `, ${ord.state}` : ''}` : ord.delivery_address}
+                                {ord.pincode ? ` (${ord.pincode})` : ''}
+                              </span>
                             </div>
                           )}
                         </td>
@@ -1602,8 +1605,14 @@ export default function AdminOrders({ onLogout, onNavigate }) {
                     <span>Delivery Address</span>
                   </div>
                   <div style={{ fontSize: '0.88rem', color: '#133827', marginTop: 4, lineHeight: 1.45 }}>
-                    {selectedOrder.delivery_address || 'No street address specified'}<br />
-                    {selectedOrder.city}{selectedOrder.state ? `, ${selectedOrder.state}` : ''} {selectedOrder.pincode ? `- ${selectedOrder.pincode}` : ''}
+                    {selectedOrder.address ? (
+                      <>
+                        {selectedOrder.address}<br />
+                        {[selectedOrder.city, selectedOrder.state].filter(Boolean).join(', ')}{selectedOrder.pincode ? ` - ${selectedOrder.pincode}` : ''}
+                      </>
+                    ) : (
+                      selectedOrder.delivery_address || 'No street address specified'
+                    )}
                   </div>
                 </div>
               </div>
@@ -1744,8 +1753,16 @@ export default function AdminOrders({ onLogout, onNavigate }) {
                 <h4 style={{ margin: '0 0 6px 0', textTransform: 'uppercase', color: '#666' }}>Billed / Shipped To:</h4>
                 <div style={{ fontWeight: 'bold', fontSize: '1rem' }}>{printOrder.customer_name}</div>
                 <div style={{ fontSize: '0.9rem', marginTop: 4 }}>
-                  {printOrder.delivery_address}<br />
-                  {printOrder.city}, {printOrder.state} - {printOrder.pincode}<br />
+                  {printOrder.address ? (
+                    <>
+                      {printOrder.address}<br />
+                      {[printOrder.city, printOrder.state].filter(Boolean).join(', ')}{printOrder.pincode ? ` - ${printOrder.pincode}` : ''}<br />
+                    </>
+                  ) : (
+                    <>
+                      {printOrder.delivery_address}<br />
+                    </>
+                  )}
                   Phone: {printOrder.customer_phone}<br />
                   {printOrder.customer_email && `Email: ${printOrder.customer_email}`}
                 </div>

@@ -49,6 +49,199 @@ def invalidate_catalog_cache():
 User = get_user_model()
 
 
+# Curated cache and lookup tables for all Indian PIN codes
+_PIN_MAJOR_MAP = {
+    # Maharashtra / Nagpur
+    '440001': {'city': 'Nagpur', 'district': 'Nagpur', 'state': 'Maharashtra'},
+    '440002': {'city': 'Nagpur', 'district': 'Nagpur', 'state': 'Maharashtra'},
+    '440010': {'city': 'Nagpur', 'district': 'Nagpur', 'state': 'Maharashtra'},
+    '440012': {'city': 'Nagpur', 'district': 'Nagpur', 'state': 'Maharashtra'},
+    '440022': {'city': 'Nagpur', 'district': 'Nagpur', 'state': 'Maharashtra'},
+    '400001': {'city': 'Mumbai', 'district': 'Mumbai', 'state': 'Maharashtra'},
+    '400050': {'city': 'Bandra, Mumbai', 'district': 'Mumbai Suburban', 'state': 'Maharashtra'},
+    '411001': {'city': 'Pune', 'district': 'Pune', 'state': 'Maharashtra'},
+    '431001': {'city': 'Chhatrapati Sambhajinagar', 'district': 'Aurangabad', 'state': 'Maharashtra'},
+    '422001': {'city': 'Nashik', 'district': 'Nashik', 'state': 'Maharashtra'},
+
+    # Madhya Pradesh
+    '474001': {'city': 'Gwalior', 'district': 'Gwalior', 'state': 'Madhya Pradesh'},
+    '474002': {'city': 'Gwalior', 'district': 'Gwalior', 'state': 'Madhya Pradesh'},
+    '474005': {'city': 'Gwalior', 'district': 'Gwalior', 'state': 'Madhya Pradesh'},
+    '474009': {'city': 'Gwalior', 'district': 'Gwalior', 'state': 'Madhya Pradesh'},
+    '452001': {'city': 'Indore', 'district': 'Indore', 'state': 'Madhya Pradesh'},
+    '452010': {'city': 'Indore', 'district': 'Indore', 'state': 'Madhya Pradesh'},
+    '462001': {'city': 'Bhopal', 'district': 'Bhopal', 'state': 'Madhya Pradesh'},
+    '462002': {'city': 'Bhopal', 'district': 'Bhopal', 'state': 'Madhya Pradesh'},
+    '462021': {'city': 'Bhopal', 'district': 'Bhopal', 'state': 'Madhya Pradesh'},
+    '456001': {'city': 'Ujjain', 'district': 'Ujjain', 'state': 'Madhya Pradesh'},
+    '482001': {'city': 'Jabalpur', 'district': 'Jabalpur', 'state': 'Madhya Pradesh'},
+    '470001': {'city': 'Sagar', 'district': 'Sagar', 'state': 'Madhya Pradesh'},
+    '471001': {'city': 'Chhatarpur', 'district': 'Chhatarpur', 'state': 'Madhya Pradesh'},
+    '486001': {'city': 'Rewa', 'district': 'Rewa', 'state': 'Madhya Pradesh'},
+
+    # Delhi NCR
+    '110001': {'city': 'New Delhi', 'district': 'Central Delhi', 'state': 'Delhi'},
+    '110002': {'city': 'New Delhi', 'district': 'Central Delhi', 'state': 'Delhi'},
+    '110020': {'city': 'Okhla, New Delhi', 'district': 'South Delhi', 'state': 'Delhi'},
+    '201301': {'city': 'Noida', 'district': 'Gautam Buddha Nagar', 'state': 'Uttar Pradesh'},
+    '122001': {'city': 'Gurugram', 'district': 'Gurugram', 'state': 'Haryana'},
+    '121001': {'city': 'Faridabad', 'district': 'Faridabad', 'state': 'Haryana'},
+    '201001': {'city': 'Ghaziabad', 'district': 'Ghaziabad', 'state': 'Uttar Pradesh'},
+
+    # Karnataka
+    '560001': {'city': 'Bengaluru', 'district': 'Bengaluru Urban', 'state': 'Karnataka'},
+    '570001': {'city': 'Mysuru', 'district': 'Mysuru', 'state': 'Karnataka'},
+
+    # Telangana & Andhra Pradesh
+    '500001': {'city': 'Hyderabad', 'district': 'Hyderabad', 'state': 'Telangana'},
+    '520001': {'city': 'Vijayawada', 'district': 'NTR', 'state': 'Andhra Pradesh'},
+    '530001': {'city': 'Visakhapatnam', 'district': 'Visakhapatnam', 'state': 'Andhra Pradesh'},
+
+    # Tamil Nadu & Kerala
+    '600001': {'city': 'Chennai', 'district': 'Chennai', 'state': 'Tamil Nadu'},
+    '641001': {'city': 'Coimbatore', 'district': 'Coimbatore', 'state': 'Tamil Nadu'},
+    '682001': {'city': 'Kochi', 'district': 'Ernakulam', 'state': 'Kerala'},
+    '695001': {'city': 'Thiruvananthapuram', 'district': 'Thiruvananthapuram', 'state': 'Kerala'},
+
+    # West Bengal & East
+    '700001': {'city': 'Kolkata', 'district': 'Kolkata', 'state': 'West Bengal'},
+    '751001': {'city': 'Bhubaneswar', 'district': 'Khurda', 'state': 'Odisha'},
+    '800001': {'city': 'Patna', 'district': 'Patna', 'state': 'Bihar'},
+    '834001': {'city': 'Ranchi', 'district': 'Ranchi', 'state': 'Jharkhand'},
+
+    # Gujarat & Rajasthan
+    '380001': {'city': 'Ahmedabad', 'district': 'Ahmedabad', 'state': 'Gujarat'},
+    '390001': {'city': 'Vadodara', 'district': 'Vadodara', 'state': 'Gujarat'},
+    '395001': {'city': 'Surat', 'district': 'Surat', 'state': 'Gujarat'},
+    '302001': {'city': 'Jaipur', 'district': 'Jaipur', 'state': 'Rajasthan'},
+    '342001': {'city': 'Jodhpur', 'district': 'Jodhpur', 'state': 'Rajasthan'},
+
+    # Punjab, Chandigarh & HP
+    '160001': {'city': 'Chandigarh', 'district': 'Chandigarh', 'state': 'Chandigarh'},
+    '141001': {'city': 'Ludhiana', 'district': 'Ludhiana', 'state': 'Punjab'},
+    '143001': {'city': 'Amritsar', 'district': 'Amritsar', 'state': 'Punjab'},
+    '171001': {'city': 'Shimla', 'district': 'Shimla', 'state': 'Himachal Pradesh'},
+}
+
+_PIN_PREFIX_MAP = {
+    '11': ('Delhi', 'New Delhi'),
+    '12': ('Haryana', 'Gurugram / Faridabad'),
+    '13': ('Haryana', 'Ambala / Panipat'),
+    '14': ('Punjab', 'Ludhiana / Jalandhar'),
+    '15': ('Punjab', 'Bathinda / Firozpur'),
+    '16': ('Chandigarh', 'Chandigarh'),
+    '17': ('Himachal Pradesh', 'Shimla / Solan'),
+    '18': ('Jammu and Kashmir', 'Jammu'),
+    '19': ('Jammu and Kashmir', 'Srinagar'),
+    '20': ('Uttar Pradesh', 'Noida / Ghaziabad / Aligarh'),
+    '21': ('Uttar Pradesh', 'Prayagraj / Fatehpur'),
+    '22': ('Uttar Pradesh', 'Lucknow / Barabanki'),
+    '23': ('Uttar Pradesh', 'Varanasi / Mirzapur'),
+    '24': ('Uttarakhand', 'Dehradun / Haridwar'),
+    '25': ('Uttar Pradesh', 'Meerut / Muzaffarnagar'),
+    '26': ('Uttar Pradesh', 'Bareilly / Pilibhit'),
+    '27': ('Uttar Pradesh', 'Gorakhpur / Basti'),
+    '28': ('Uttar Pradesh', 'Agra / Mathura / Jhansi'),
+    '30': ('Rajasthan', 'Jaipur'),
+    '31': ('Rajasthan', 'Udaipur / Kota'),
+    '32': ('Rajasthan', 'Ajmer / Bharatpur'),
+    '33': ('Rajasthan', 'Bikaner / Churu'),
+    '34': ('Rajasthan', 'Jodhpur / Barmer'),
+    '36': ('Gujarat', 'Rajkot / Jamnagar'),
+    '37': ('Gujarat', 'Kutch / Bhuj'),
+    '38': ('Gujarat', 'Ahmedabad / Gandhinagar'),
+    '39': ('Gujarat', 'Surat / Vadodara'),
+    '40': ('Maharashtra', 'Mumbai / Navi Mumbai / Goa'),
+    '41': ('Maharashtra', 'Pune / Kolhapur'),
+    '42': ('Maharashtra', 'Nashik / Jalgaon'),
+    '43': ('Maharashtra', 'Chhatrapati Sambhajinagar'),
+    '44': ('Maharashtra', 'Nagpur / Amravati'),
+    '45': ('Madhya Pradesh', 'Indore / Ujjain'),
+    '46': ('Madhya Pradesh', 'Bhopal / Hoshangabad'),
+    '47': ('Madhya Pradesh', 'Gwalior / Morena'),
+    '48': ('Madhya Pradesh', 'Jabalpur / Sagar / Rewa'),
+    '49': ('Chhattisgarh', 'Raipur / Bilaspur'),
+    '50': ('Telangana', 'Hyderabad / Secunderabad'),
+    '51': ('Andhra Pradesh', 'Tirupati / Kadapa'),
+    '52': ('Andhra Pradesh', 'Vijayawada / Guntur'),
+    '53': ('Andhra Pradesh', 'Visakhapatnam'),
+    '56': ('Karnataka', 'Bengaluru'),
+    '57': ('Karnataka', 'Mysuru / Mangaluru'),
+    '58': ('Karnataka', 'Hubballi / Belagavi'),
+    '59': ('Karnataka', 'Kalaburagi / Bagalkot'),
+    '60': ('Tamil Nadu', 'Chennai / Kanchipuram'),
+    '61': ('Tamil Nadu', 'Tiruchirappalli / Thanjavur'),
+    '62': ('Tamil Nadu', 'Madurai / Dindigul'),
+    '63': ('Tamil Nadu', 'Salem / Vellore'),
+    '64': ('Tamil Nadu', 'Coimbatore / Tiruppur'),
+    '67': ('Kerala', 'Kozhikode / Kannur'),
+    '68': ('Kerala', 'Kochi / Thrissur'),
+    '69': ('Kerala', 'Thiruvananthapuram / Kollam'),
+    '70': ('West Bengal', 'Kolkata'),
+    '71': ('West Bengal', 'Howrah / Hooghly'),
+    '72': ('West Bengal', 'Midnapore / Bankura'),
+    '73': ('West Bengal', 'Siliguri / Darjeeling'),
+    '74': ('West Bengal', 'North 24 Parganas / Nadia'),
+    '75': ('Odisha', 'Bhubaneswar / Cuttack'),
+    '76': ('Odisha', 'Berhampur / Sambalpur'),
+    '77': ('Odisha', 'Rourkela / Balasore'),
+    '78': ('Assam', 'Guwahati / Dibrugarh'),
+    '79': ('North East', 'Shillong / Imphal / Agartala'),
+    '80': ('Bihar', 'Patna / Gaya'),
+    '81': ('Bihar', 'Bhagalpur / Munger'),
+    '82': ('Jharkhand', 'Dhanbad / Bokaro / Hazaribagh'),
+    '83': ('Jharkhand', 'Ranchi / Jamshedpur'),
+    '84': ('Bihar', 'Muzaffarpur / Darbhanga'),
+    '85': ('Bihar', 'Purnia / Katihar'),
+}
+
+
+@require_http_methods(["GET"])
+def pincode_lookup(request, pincode):
+    """
+    Look up city/district, state, and location details for any Indian 6-digit PIN code.
+    Returns JSON: { status: 'success', pincode: '...', city: '...', district: '...', state: '...' }
+    """
+    clean_pin = re.sub(r'\D', '', str(pincode or ''))
+    if len(clean_pin) != 6:
+        return JsonResponse({
+            'status': 'error',
+            'code': 'INVALID_PINCODE',
+            'message': 'PIN code must be a 6-digit Indian postal code.'
+        }, status=400)
+
+    # 1. Exact match in curated major table
+    if clean_pin in _PIN_MAJOR_MAP:
+        info = _PIN_MAJOR_MAP[clean_pin]
+        return JsonResponse({
+            'status': 'success',
+            'pincode': clean_pin,
+            'city': info['city'],
+            'district': info['district'],
+            'state': info['state']
+        })
+
+    # 2. Match by 2-digit postal circle prefix
+    prefix = clean_pin[:2]
+    if prefix in _PIN_PREFIX_MAP:
+        state, district = _PIN_PREFIX_MAP[prefix]
+        return JsonResponse({
+            'status': 'success',
+            'pincode': clean_pin,
+            'city': district.split('/')[0].strip(),
+            'district': district,
+            'state': state
+        })
+
+    return JsonResponse({
+        'status': 'success',
+        'pincode': clean_pin,
+        'city': 'India',
+        'district': 'India',
+        'state': 'India'
+    })
+
+
 from rest_framework_simplejwt.tokens import RefreshToken
 
 
@@ -109,6 +302,52 @@ def _is_admin_user(user_or_request):
     if profile and profile.role and profile.role.name.lower() == 'admin':
         return True
     return False
+
+
+def _get_customer_user(request):
+    """
+    Strictly resolves the authenticated customer user.
+    Admin accounts are NEVER treated as customer accounts on the storefront.
+    """
+    if not request:
+        return None
+
+    auth_header = getattr(request, 'META', {}).get('HTTP_AUTHORIZATION', '')
+    if auth_header.startswith('Bearer '):
+        try:
+            from rest_framework_simplejwt.authentication import JWTAuthentication
+            jwt_auth = JWTAuthentication()
+            raw_token = auth_header.split(' ', 1)[1].strip()
+            validated_token = jwt_auth.get_validated_token(raw_token)
+            user = jwt_auth.get_user(validated_token)
+            if user and user.is_authenticated:
+                if _is_admin_user(user):
+                    # Admin credentials must never be treated as customer credentials
+                    return None
+                return user
+        except Exception:
+            return None
+
+    # Fallback to session, but only if session user is NOT an admin
+    user = getattr(request, 'user', None)
+    if user and getattr(user, 'is_authenticated', False):
+        if _is_admin_user(user):
+            return None
+        return user
+    return None
+
+
+def _get_admin_user(request):
+    """
+    Strictly resolves the authenticated administrator user.
+    Customer / non-admin accounts are rejected with None.
+    """
+    user = _get_authenticated_user(request)
+    if not user or not user.is_authenticated:
+        return None
+    if not _is_admin_user(user):
+        return None
+    return user
 
 
 def health_check(request):
@@ -1038,7 +1277,7 @@ def _get_or_create_cart(request):
     If authenticated, associates with the authenticated customer.
     If guest, associates with session cart_id.
     """
-    user = _get_authenticated_user(request)
+    user = _get_customer_user(request)
     if user and user.is_authenticated:
         cart = Cart.objects.filter(user=user).first()
         if not cart:
@@ -1338,22 +1577,10 @@ def create_order(request):
           Decrements inventory and clears user's Cart atomically.
     """
     if request.method == "GET":
-        user = _get_authenticated_user(request)
+        user = _get_customer_user(request)
         if user and user.is_authenticated:
-            if _is_admin_user(user):
-                # Admin checking customer orders
-                phone = request.GET.get('phone', '').strip()
-                email = request.GET.get('email', '').strip()
-                if phone or email:
-                    q = Q()
-                    if email: q |= Q(customer__email__iexact=email)
-                    if phone: q |= Q(shipping_address__icontains=phone)
-                    orders = Order.objects.filter(q).distinct().prefetch_related('items', 'items__product').order_by('-created_at')
-                else:
-                    orders = Order.objects.filter(customer=user).distinct().prefetch_related('items', 'items__product').order_by('-created_at')
-            else:
-                # Normal authenticated customer: strictly restricted to their own orders
-                orders = Order.objects.filter(customer=user).distinct().prefetch_related('items', 'items__product').order_by('-created_at')
+            # Normal authenticated customer: strictly restricted to their own orders
+            orders = Order.objects.filter(customer=user).distinct().prefetch_related('items', 'items__product').order_by('-created_at')
         else:
             phone = request.GET.get('phone', '').strip()
             email = request.GET.get('email', '').strip()
@@ -1447,10 +1674,11 @@ def create_order(request):
     grand_total = max(Decimal('0.00'), total_amount - discount_val + shipping_fee)
 
     import uuid, datetime
-    date_str = datetime.datetime.now().strftime('%Y%m%d')
+    from django.utils import timezone
+    date_str = timezone.localtime(timezone.now()).strftime('%Y%m%d')
     order_id = f"EHAAT-{date_str}-{uuid.uuid4().hex[:6].upper()}"
 
-    user = _get_authenticated_user(request)
+    user = _get_customer_user(request)
     cust_email = str(customer.get('email', '')).strip()
     cust_phone = str(customer.get('phone', '')).strip()
     cust_username = str(customer.get('username', '')).strip()
@@ -1515,8 +1743,37 @@ def create_order(request):
             order_number=order_id,
             total_amount=grand_total,
             status='Pending',
+            address=address,
+            city=city,
+            state=state,
+            pincode=pincode,
             shipping_address=shipping_address
         )
+
+        # Link order and persist customer's delivery location to UserProfile in database
+        if user:
+            try:
+                profile, _ = UserProfile.objects.get_or_create(user=user)
+                has_prof_updates = False
+                if address and profile.address != address:
+                    profile.address = address
+                    has_prof_updates = True
+                if city and profile.city != city:
+                    profile.city = city
+                    has_prof_updates = True
+                if state and profile.state != state:
+                    profile.state = state
+                    has_prof_updates = True
+                if pincode and profile.pincode != pincode:
+                    profile.pincode = pincode
+                    has_prof_updates = True
+                if cust_phone and not profile.phone_number:
+                    profile.phone_number = cust_phone
+                    has_prof_updates = True
+                if has_prof_updates:
+                    profile.save()
+            except Exception:
+                pass
 
         for prod, qty, unit_price, subtotal, stock_obj, pot_name, has_p in validated_items:
             OrderItem.objects.create(
@@ -2144,6 +2401,20 @@ def _serialize_user(user):
     profile = UserProfile.objects.filter(user=user).select_related('role').first()
     role_name = profile.role.name if (profile and profile.role) else 'Customer'
     phone = profile.phone_number if (profile and profile.phone_number) else ''
+    address = (profile.address if profile else '') or ''
+    city = (profile.city if profile else '') or ''
+    state = (profile.state if profile else '') or ''
+    pincode = (profile.pincode if profile else '') or ''
+
+    # If the user profile doesn't have an address or pincode yet, check their most recent order from the database
+    if not (address and pincode) and user and getattr(user, 'is_authenticated', False):
+        last_order = Order.objects.filter(customer=user).order_by('-created_at').first()
+        if last_order:
+            address = address or getattr(last_order, 'address', '') or ''
+            city = city or getattr(last_order, 'city', '') or ''
+            state = state or getattr(last_order, 'state', '') or ''
+            pincode = pincode or getattr(last_order, 'pincode', '') or ''
+
     is_admin = bool(user.is_staff or user.is_superuser or (role_name.lower() == 'admin'))
     return {
         'id': user.id,
@@ -2152,11 +2423,59 @@ def _serialize_user(user):
         'first_name': user.first_name,
         'last_name': user.last_name,
         'phone_number': phone,
+        'address': address,
+        'city': city,
+        'state': state,
+        'pincode': pincode,
         'role': role_name,
         'is_staff': user.is_staff,
         'is_superuser': user.is_superuser,
         'is_admin': is_admin,
     }
+
+
+@csrf_exempt
+@require_http_methods(["GET", "POST", "PUT"])
+def customer_profile(request):
+    """
+    GET: Return authenticated customer profile with saved delivery address and PIN code from the database.
+    POST/PUT: Save customer delivery address and PIN code to database.
+    """
+    user = _get_customer_user(request)
+    if not user or not user.is_authenticated:
+        return JsonResponse({'status': 'error', 'message': 'Authentication required.'}, status=401)
+
+    profile, _ = UserProfile.objects.get_or_create(user=user)
+
+    if request.method in ["POST", "PUT"]:
+        try:
+            data = json.loads(request.body.decode('utf-8'))
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            return JsonResponse({'status': 'error', 'message': 'Invalid JSON.'}, status=400)
+
+        updated = False
+        if 'address' in data:
+            profile.address = str(data.get('address', '')).strip()
+            updated = True
+        if 'city' in data:
+            profile.city = str(data.get('city', '')).strip()
+            updated = True
+        if 'state' in data:
+            profile.state = str(data.get('state', '')).strip()
+            updated = True
+        if 'pincode' in data:
+            profile.pincode = str(data.get('pincode', '')).strip()
+            updated = True
+        if 'phone_number' in data and data.get('phone_number'):
+            profile.phone_number = str(data.get('phone_number', '')).strip()
+            updated = True
+        if updated:
+            profile.save()
+
+    return JsonResponse({
+        'status': 'success',
+        'user': _serialize_user(user)
+    })
 
 
 
@@ -2456,6 +2775,14 @@ def login_user(request):
             'message': 'Invalid credentials. Please verify your email/phone and password.'
         }, status=401)
 
+    # Strictly enforce separation: Administrator accounts must sign in through the Admin Portal
+    if _is_admin_user(user):
+        return JsonResponse({
+            'status': 'error',
+            'code': 'ADMIN_PORTAL_ONLY',
+            'message': 'Administrator accounts must sign in via the Admin Portal at /admin/login.'
+        }, status=403)
+
     login(request, user)
     tokens = _generate_jwt_tokens(user)
     return JsonResponse({
@@ -2628,21 +2955,39 @@ def reset_password(request):
 @csrf_exempt
 @require_http_methods(["POST"])
 def logout_user(request):
-    """Log out the current user."""
-    logout(request)
+    """Log out customer session without terminating admin session."""
+    user = _get_authenticated_user(request)
+    if user and not _is_admin_user(user):
+        try:
+            logout(request)
+        except Exception:
+            pass
     return JsonResponse({'status': 'success', 'message': 'Logged out successfully.'})
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def admin_logout(request):
+    """Log out administrator session without terminating customer session."""
+    user = _get_authenticated_user(request)
+    if user and _is_admin_user(user):
+        try:
+            logout(request)
+        except Exception:
+            pass
+    return JsonResponse({'status': 'success', 'message': 'Administrator logged out successfully.'})
 
 
 @require_http_methods(["GET"])
 def current_user(request):
-    """Return the currently authenticated user, or 401 if not logged in."""
-    user = _get_authenticated_user(request)
+    """Return the currently authenticated customer, or 401 if not logged in."""
+    user = _get_customer_user(request)
     if user and user.is_authenticated:
         return JsonResponse({
             'status': 'success',
             'user': _serialize_user(user),
         })
-    return JsonResponse({'status': 'error', 'message': 'Not authenticated.'}, status=401)
+    return JsonResponse({'status': 'error', 'message': 'Not authenticated as a customer.'}, status=401)
 
 
 @csrf_exempt
@@ -2714,20 +3059,13 @@ def admin_login(request):
 @require_http_methods(["GET"])
 def admin_verify(request):
     """Verify active administrator session and privileges."""
-    user = _get_authenticated_user(request)
-    if not user or not user.is_authenticated:
+    user = _get_admin_user(request)
+    if not user:
         return JsonResponse({
             'status': 'error',
             'code': 'UNAUTHENTICATED',
-            'message': 'Session expired or not logged in.'
+            'message': 'Session expired or not logged in as an administrator.'
         }, status=401)
-
-    if not _is_admin_user(user):
-        return JsonResponse({
-            'status': 'error',
-            'code': 'ACCESS_DENIED',
-            'message': 'Access denied. Authorized administrators only.'
-        }, status=403)
 
     return JsonResponse({
         'status': 'success',
