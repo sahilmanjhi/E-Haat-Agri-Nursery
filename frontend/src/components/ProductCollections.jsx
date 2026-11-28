@@ -29,9 +29,9 @@ export default function ProductCollections({
     p => p.tag === 'Trending' || p.tag === 'Low Maintenance' || (p.category === 'Indoor Plants' && p.tag !== 'Bestseller')
   );
 
-  // 4. Seeds & Gardening Essentials (Seeds, Plant Care, Pots & Planters)
+  // 4. Seeds & Gardening Essentials (Vegetables Crops, Seeds, Plant Care, Pots & Planters)
   const essentials = products.filter(
-    p => p.category === 'Seeds' || p.category === 'Plant Care' || p.category === 'Pots & Planters'
+    p => p.category === 'Seeds' || p.category === 'Vegetables Crops' || p.category === 'Plant Care' || p.category === 'Pots & Planters'
   );
 
   const collections = [

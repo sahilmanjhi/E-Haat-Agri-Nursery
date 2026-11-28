@@ -39,7 +39,7 @@ export default function CollectionPage({
   useEffect(() => {
     setSubFilter('all');
     if (categorySlug === 'flowers' || (categoryMeta && categoryMeta.slug && categorySlug !== categoryMeta.slug)) {
-      window.history.replaceState(null, '', /collections/);
+      window.history.replaceState(null, '', '/collections/' + (categoryMeta?.slug || 'all'));
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [categorySlug, categoryMeta?.slug]);

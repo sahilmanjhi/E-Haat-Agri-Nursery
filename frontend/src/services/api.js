@@ -1,5 +1,3 @@
-import { PRODUCTS as FALLBACK_PRODUCTS, CATEGORIES as FALLBACK_CATEGORIES } from '../data/products';
-
 const API_BASE = '/api';
 const CUSTOMER_AUTH_TOKEN_KEY = 'itmu_customer_token';
 const ADMIN_AUTH_TOKEN_KEY = 'itmu_admin_token';
@@ -153,11 +151,11 @@ export async function fetchCategories() {
         return [{ id: 'all', name: 'All Products' }, ...data.categories];
       }
     } catch (err) {
-      console.warn('[Backend] Categories fetch failed, using fallback:', err.message);
+      console.warn('[Backend] Categories fetch failed:', err.message);
     } finally {
       inFlightCategoriesPromise = null;
     }
-    return FALLBACK_CATEGORIES;
+    return [];
   })();
 
   return inFlightCategoriesPromise;
@@ -188,13 +186,13 @@ export async function fetchProducts({ category = 'all', room = 'all', sort = 'po
         return data.products;
       }
     } catch (err) {
-      console.warn('[Backend] Products fetch failed, using fallback:', err.message);
+      console.warn('[Backend] Products fetch failed:', err.message);
     } finally {
       if (isDefaultQuery) {
         inFlightProductsPromise = null;
       }
     }
-    return getLocalFallbackProducts({ category, room, search });
+    return [];
   })();
 
   if (isDefaultQuery) {
@@ -205,23 +203,10 @@ export async function fetchProducts({ category = 'all', room = 'all', sort = 'po
 }
 
 /**
- * Filter fallback products locally when backend is unreachable
+ * Local fallback products handler when backend is unreachable (returns empty array to avoid hardcoded mock data)
  */
-function getLocalFallbackProducts({ category = 'all', room = 'all', search = '' } = {}) {
-  let filtered = [...FALLBACK_PRODUCTS];
-  if (category && category !== 'all') {
-    filtered = filtered.filter(p => p.category.toLowerCase() === category.toLowerCase());
-  }
-  if (room && room !== 'all') {
-    filtered = filtered.filter(p => p.room && p.room.toLowerCase() === room.toLowerCase());
-  }
-  if (search) {
-    filtered = filtered.filter(p =>
-      p.name.toLowerCase().includes(search.toLowerCase()) ||
-      p.description.toLowerCase().includes(search.toLowerCase())
-    );
-  }
-  return filtered;
+function getLocalFallbackProducts() {
+  return [];
 }
 
 /**

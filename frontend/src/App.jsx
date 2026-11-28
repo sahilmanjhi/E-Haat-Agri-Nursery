@@ -38,12 +38,11 @@ import ProductCollections from './components/ProductCollections';
 import CollectionPage from './pages/CollectionPage';
 import { categoryToSlug } from './utils/categoryUtils';
 
-import { PRODUCTS as DEFAULT_PRODUCTS, CATEGORIES as DEFAULT_CATEGORIES } from './data/products';
 import { fetchProducts, fetchCategories, checkBackendHealth, fetchCurrentUser, logoutUser, fetchCart, addToCart, updateCartItemQuantity, removeCartItem, clearCart } from './services/api';
 
 export default function App() {
-  const [products, setProducts] = useState(DEFAULT_PRODUCTS);
-  const [categories, setCategories] = useState(DEFAULT_CATEGORIES);
+  const [products, setProducts] = useState([]);
+  const [categories, setCategories] = useState([]);
   const [backendStatus, setBackendStatus] = useState({ connected: false, message: 'Connecting to Django...' });
   const [isLoading, setIsLoading] = useState(true);
 
@@ -562,6 +561,7 @@ export default function App() {
         onNavigate={navigate}
         currentPath={currentPath}
         categories={categories}
+        products={products}
       />
 
       {isCollectionRoute ? (
@@ -784,6 +784,7 @@ export default function App() {
         onQuickView={(p) => setQuickViewProduct(p)}
         user={currentUser}
         onOpenAuth={() => setIsAuthOpen(true)}
+        products={products}
       />
 
       <CheckoutModal
