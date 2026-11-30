@@ -78,7 +78,7 @@ export default function Footer({ onSelectCategory, onOpenOrders }) {
               <div style={{ display: 'flex', flexDirection: 'column' }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
                   <span style={{ fontSize: '1.5rem', color: '#FFF', fontWeight: '800' }}>ITMU e-haat</span>
-                  <span className="tag" style={{ background: '#FED02F', color: '#000' }}>AGRI NURSERY</span>
+                  <span className="tag" style={{ background: '#FED02F', color: '#000' }}>AGRI STORE</span>
                 </div>
                 <div style={{ fontSize: '0.7rem', color: '#FED02F', fontWeight: '700' }}>
                   Freshness at Your Doorstep.
@@ -86,7 +86,7 @@ export default function Footer({ onSelectCategory, onOpenOrders }) {
               </div>
             </div>
             <p style={{ fontSize: '0.85rem', color: 'rgba(255, 255, 255, 0.7)', lineHeight: '1.6', marginBottom: '20px' }}>
-              ITMU e-haat Agri Nursery is your trusted online plant destination bringing healthy air-purifying indoor plants, organic seeds, self-watering ceramic planters, and bio-enriched potting mix straight to your home.
+              ITM E-Haat is your trusted online plant destination bringing healthy air-purifying indoor plants, organic seeds, self-watering ceramic planters, and bio-enriched potting mix straight to your home.
             </p>
             <div style={{ fontSize: '0.85rem', color: '#FED02F', fontWeight: '700' }}>
               📞 Customer Care: +91-9876543210
@@ -125,13 +125,8 @@ export default function Footer({ onSelectCategory, onOpenOrders }) {
               <li>🌿 ITM Gwalior Campus Hub</li>
               <li>🌿 MP Agri Innovation Zone</li>
               <li>🌿 Delhi NCR Dispatch Center</li>
-              <li>🌿 Central India Nursery</li>
+              <li>🌿 Central India Botanical Hub</li>
             </ul>
-            <div style={{ marginTop: '16px', display: 'flex', gap: '10px' }}>
-              <span style={{ background: 'rgba(255,255,255,0.1)', padding: '6px 12px', borderRadius: '4px', fontSize: '0.75rem' }}>
-                🔒 256-Bit SSL Encrypted
-              </span>
-            </div>
           </div>
 
         </div>
@@ -139,7 +134,7 @@ export default function Footer({ onSelectCategory, onOpenOrders }) {
         {/* Footer Bottom */}
         <div className="footer-bottom">
           <div>
-            © {new Date().getFullYear()} ITMU e-haat Agri Nursery. All Rights Reserved. Freshness at Your Doorstep.
+            © {new Date().getFullYear()} ITM E-Haat. All Rights Reserved. Freshness at Your Doorstep.
           </div>
           <div style={{ display: 'flex', gap: '12px', fontSize: '0.8rem' }}>
             <span>Privacy Policy</span>

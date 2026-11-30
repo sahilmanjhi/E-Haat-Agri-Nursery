@@ -223,7 +223,7 @@ export default function AdminCategoriesList({ onNavigate, onLogout }) {
     if (lower.includes('vegetable')) {
       return { bg: '#ECFDF5', border: '#A7F3D0', color: '#047857', label: 'Kitchen Garden', emoji: '🥦' };
     }
-    return { bg: '#F1F5F9', border: '#E2E8F0', color: '#475569', label: 'Nursery Department', emoji: '🌱' };
+    return { bg: '#F1F5F9', border: '#E2E8F0', color: '#475569', label: 'Store Department', emoji: '🌱' };
   };
 
   return (
@@ -279,7 +279,7 @@ export default function AdminCategoriesList({ onNavigate, onLogout }) {
             </span>
           </div>
           <p className="itmu-page-subtitle">
-            Manage your nursery catalog taxonomy, configure plant departments, and organize botanical collections.
+            Manage your catalog taxonomy, configure plant departments, and organize botanical collections.
           </p>
         </div>
 
@@ -289,7 +289,7 @@ export default function AdminCategoriesList({ onNavigate, onLogout }) {
             className="itmu-btn-outline"
             onClick={() => loadCategories(true)}
             disabled={refreshing}
-            title="Refresh categories from database"
+            title="Refresh categories"
           >
             <RefreshCw size={16} className={refreshing ? 'itmu-spin' : ''} />
             <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
@@ -317,7 +317,7 @@ export default function AdminCategoriesList({ onNavigate, onLogout }) {
             <span className="itmu-stat-number">{stats.total}</span>
             <span className="itmu-stat-title">Active Categories</span>
             <div className="itmu-stat-trend itmu-stat-trend--green">
-              <span>● Nursery Departments</span>
+              <span>● Store Departments</span>
             </div>
           </div>
         </div>
@@ -413,7 +413,7 @@ export default function AdminCategoriesList({ onNavigate, onLogout }) {
         <div className="itmu-panel itmu-loading-box">
           <div className="itmu-admin-spinner" style={{ width: 36, height: 36 }} />
           <p style={{ marginTop: 14, color: '#146B3A', fontWeight: 600 }}>
-            Loading categories from database...
+            Loading categories...
           </p>
         </div>
       ) : error ? (
@@ -434,7 +434,7 @@ export default function AdminCategoriesList({ onNavigate, onLogout }) {
           <p style={{ color: '#64748B', maxWidth: 460, margin: '0 auto 18px' }}>
             {searchQuery
               ? 'No categories matched your search term.'
-              : 'No categories exist in the database. Click "+ Add New Category" to create one.'}
+              : 'No categories exist yet. Click "+ Add New Category" to create one.'}
           </p>
           <button type="button" className="itmu-btn-primary" onClick={handleOpenAdd}>
             <Plus size={16} />
@@ -503,7 +503,7 @@ export default function AdminCategoriesList({ onNavigate, onLogout }) {
                       {/* Description */}
                       <td>
                         <p style={{ margin: 0, fontSize: '0.86rem', color: '#64748B', maxWidth: 440, lineHeight: 1.4 }}>
-                          {cat.description || 'General botanical nursery collection.'}
+                          {cat.description || 'General botanical collection.'}
                         </p>
                       </td>
 
@@ -565,12 +565,8 @@ export default function AdminCategoriesList({ onNavigate, onLogout }) {
 
           <div className="itmu-table-footer">
             <span>
-              Showing {filteredCategories.length} active nursery categories
+              Showing {filteredCategories.length} active categories
             </span>
-            <div className="itmu-table-footer-legend">
-              <span className="itmu-legend-dot itmu-legend-dot--darkgreen" />
-              <span>Synced with Database</span>
-            </div>
           </div>
         </div>
       )}
@@ -585,7 +581,7 @@ export default function AdminCategoriesList({ onNavigate, onLogout }) {
 
             <h3 className="itmu-confirm-modal-title">Create New Category</h3>
             <p className="itmu-confirm-modal-desc">
-              Add a new category collection to organize the ITMU E-Haat nursery catalog.
+              Add a new category collection to organize the ITMU E-Haat catalog.
             </p>
 
             {formError && (

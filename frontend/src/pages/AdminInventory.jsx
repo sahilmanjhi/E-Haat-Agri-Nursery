@@ -94,7 +94,7 @@ export default function AdminInventory({ onLogout, onNavigate }) {
         setProducts(data.products || []);
         setLowStockAlerts(data.low_stock_alerts || []);
         if (isRefresh) {
-          showToast('Inventory telemetry updated from live database!', 'success');
+          showToast('Inventory updated successfully!', 'success');
         }
       } else {
         setError(data?.message || 'Unable to load inventory data from server.');
@@ -307,18 +307,10 @@ export default function AdminInventory({ onLogout, onNavigate }) {
       });
   }, [products, searchQuery, selectedCategory, stockStatusFilter, sortBy]);
 
-  // Thumbnail fallback resolver
-  const getThumbnail = (img, name) => {
-    if (img && img.startsWith('/images/')) return img;
-    const lower = (name || '').toLowerCase();
-    if (lower.includes('snake')) return '/images/plants/snake_plant.png';
-    if (lower.includes('monstera')) return '/images/plants/monstera.png';
-    if (lower.includes('zz')) return '/images/plants/zz_plant.png';
-    if (lower.includes('lily')) return '/images/plants/peace_lily.png';
-    if (lower.includes('palm') || lower.includes('areca')) return '/images/plants/areca_palm.jpg';
-    if (lower.includes('jade') || lower.includes('money')) return '/images/plants/jade_plant.jpg';
-    if (lower.includes('seed')) return '/images/plants/heirloom_seeds.jpg';
-    return '/images/plants/snake_plant.png';
+  // Thumbnail resolver - Priority: 1. Exact product image, 2. Default placeholder
+  const getThumbnail = (img) => {
+    if (img && typeof img === 'string' && img.trim()) return img.trim();
+    return '/images/placeholder_plant.png';
   };
 
   return (
@@ -335,10 +327,10 @@ export default function AdminInventory({ onLogout, onNavigate }) {
             className="itmu-btn itmu-btn-outline"
             onClick={() => loadInventory(true)}
             disabled={refreshing}
-            title="Refresh database inventory telemetry"
+            title="Refresh inventory"
           >
             <RefreshCw size={16} className={refreshing ? 'itmu-spin-animation' : ''} />
-            <span>{refreshing ? 'Updating...' : 'Sync Live'}</span>
+            <span>{refreshing ? 'Updating...' : 'Refresh'}</span>
           </button>
 
           {lowStockAlerts.length > 0 && (
@@ -395,7 +387,7 @@ export default function AdminInventory({ onLogout, onNavigate }) {
       <div className="itmu-page-header-banner">
         <div>
           <h1 className="itmu-page-title">
-            Nursery Inventory & Stock Management
+            Inventory & Stock Management
             <span className="itmu-leaf-pill">
               <Boxes size={16} color="#146B3A" />
             </span>
@@ -421,7 +413,7 @@ export default function AdminInventory({ onLogout, onNavigate }) {
           1. TELEMETRY KPI METRICS GRID
          ========================================================================= */}
       <section className="itmu-cards-grid itmu-inventory-kpis">
-        {/* KPI 1: Total Nursery Units */}
+        {/* KPI 1: Total Units */}
         <div className="itmu-stat-card">
           <div className="itmu-stat-icon-circle itmu-stat-icon-circle--green">
             <Warehouse size={22} color="#146B3A" />
@@ -504,7 +496,7 @@ export default function AdminInventory({ onLogout, onNavigate }) {
           <div>
             <h3 className="itmu-section-title">Greenhouse Department Breakdown</h3>
             <p className="itmu-section-sub">
-              Stock distribution across the 4 core nursery departments. Click any department to filter table.
+              Stock distribution across the 4 core store departments. Click any department to filter table.
             </p>
           </div>
           {selectedCategory !== 'all' && (
@@ -754,7 +746,7 @@ export default function AdminInventory({ onLogout, onNavigate }) {
                           className="itmu-product-thumb"
                           onError={(e) => {
                             e.target.onerror = null;
-                            e.target.src = '/images/plants/snake_plant.png';
+                            e.target.src = '/images/placeholder_plant.png';
                           }}
                         />
                         <div className="itmu-product-meta">
@@ -1128,7 +1120,7 @@ export default function AdminInventory({ onLogout, onNavigate }) {
                 <div>
                   <h3 className="itmu-modal-title">Low Stock Replenishment Alerts</h3>
                   <p className="itmu-modal-desc">
-                    {lowStockAlerts.length} nursery catalog items have fallen at or below their reorder thresholds.
+                    {lowStockAlerts.length} store catalog items have fallen at or below their reorder thresholds.
                   </p>
                 </div>
               </div>

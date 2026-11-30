@@ -256,18 +256,10 @@ export default function AdminProductsList({ onNavigate, onLogout }) {
     selectedTag !== 'all' ||
     sortBy !== 'newest';
 
-  // Plant image fallback resolver
-  const getProductImage = (img, name) => {
-    if (img && (img.startsWith('http') || img.startsWith('/images/'))) return img;
-    const lower = (name || '').toLowerCase();
-    if (lower.includes('snake')) return '/images/plants/snake_plant.png';
-    if (lower.includes('monstera')) return '/images/plants/monstera.png';
-    if (lower.includes('zz')) return '/images/plants/zz_plant.png';
-    if (lower.includes('lily')) return '/images/plants/peace_lily.png';
-    if (lower.includes('palm') || lower.includes('areca')) return '/images/plants/areca_palm.jpg';
-    if (lower.includes('jade') || lower.includes('money')) return '/images/plants/jade_plant.jpg';
-    if (lower.includes('seed')) return '/images/plants/heirloom_seeds.jpg';
-    return '/images/plants/snake_plant.png';
+  // Plant image resolver - Always prioritize the exact uploaded image URL
+  const getProductImage = (img) => {
+    if (img && typeof img === 'string' && img.trim()) return img.trim();
+    return '/images/placeholder_plant.png';
   };
 
   // Tag styling helper
@@ -335,7 +327,7 @@ export default function AdminProductsList({ onNavigate, onLogout }) {
             </span>
           </div>
           <p className="itmu-page-subtitle">
-            Manage your nursery catalog, update botanical varieties, modify pricing, and configure live stock availability.
+            Manage your catalog, update botanical varieties, modify pricing, and configure live stock availability.
           </p>
         </div>
 
@@ -345,7 +337,7 @@ export default function AdminProductsList({ onNavigate, onLogout }) {
             className="itmu-btn-outline"
             onClick={() => loadData(true)}
             disabled={refreshing}
-            title="Refresh database catalog"
+            title="Refresh catalog"
           >
             <RefreshCw size={16} className={refreshing ? 'itmu-spin' : ''} />
             <span>{refreshing ? 'Refreshing...' : 'Refresh'}</span>
@@ -373,7 +365,7 @@ export default function AdminProductsList({ onNavigate, onLogout }) {
             <span className="itmu-stat-number">{stats.total}</span>
             <span className="itmu-stat-title">Total Products</span>
             <div className="itmu-stat-trend itmu-stat-trend--green">
-              <span>● Synced with Database</span>
+              <span>All Varieties Active</span>
             </div>
           </div>
         </div>
@@ -432,7 +424,7 @@ export default function AdminProductsList({ onNavigate, onLogout }) {
             </span>
             <span className="itmu-stat-title">Active Categories</span>
             <div className="itmu-stat-trend itmu-stat-trend--green">
-              <span>● Nursery Departments</span>
+              <span>● Store Departments</span>
             </div>
           </div>
         </div>
@@ -604,7 +596,7 @@ export default function AdminProductsList({ onNavigate, onLogout }) {
         <div className="itmu-panel itmu-loading-box">
           <div className="itmu-admin-spinner" style={{ width: 36, height: 36 }} />
           <p style={{ marginTop: 14, color: '#146B3A', fontWeight: 600 }}>
-            Fetching catalog products from database...
+            Loading catalog products...
           </p>
         </div>
       ) : error ? (
@@ -626,7 +618,7 @@ export default function AdminProductsList({ onNavigate, onLogout }) {
           <p style={{ color: '#64748B', maxWidth: 460, margin: '0 auto 18px' }}>
             {hasActiveFilters
               ? 'No products matched your active search and filter criteria. Try adjusting or resetting filters.'
-              : 'Your nursery product catalog is currently empty. Click "Add New Product" to populate your inventory.'}
+              : 'Your product catalog is currently empty. Click "Add New Product" to populate your inventory.'}
           </p>
           <div style={{ display: 'flex', gap: 12, justifyContent: 'center' }}>
             {hasActiveFilters && (
@@ -711,7 +703,7 @@ export default function AdminProductsList({ onNavigate, onLogout }) {
                               className="itmu-table-product-thumb"
                               onError={(e) => {
                                 e.target.onerror = null;
-                                e.target.src = '/images/plants/snake_plant.png';
+                                e.target.src = '/images/placeholder_plant.png';
                               }}
                             />
                           </div>
@@ -862,10 +854,6 @@ export default function AdminProductsList({ onNavigate, onLogout }) {
             <span>
               Showing {filteredProducts.length} of {products.length} products
             </span>
-            <div className="itmu-table-footer-legend">
-              <span className="itmu-legend-dot itmu-legend-dot--darkgreen" />
-              <span>Interactive 1-Click Stock Toggle Enabled</span>
-            </div>
           </div>
         </div>
       ) : (
@@ -884,7 +872,7 @@ export default function AdminProductsList({ onNavigate, onLogout }) {
                     className="itmu-grid-card-img"
                     onError={(e) => {
                       e.target.onerror = null;
-                      e.target.src = '/images/plants/snake_plant.png';
+                      e.target.src = '/images/placeholder_plant.png';
                     }}
                   />
                   {p.tag && (

@@ -43,7 +43,7 @@ export default function FloatingWhatsApp() {
               </div>
               <div>
                 <div style={{ fontWeight: '700', fontSize: '0.95rem' }}>ITMUE-HAAT Plant Doctor</div>
-                <div style={{ fontSize: '0.75rem', opacity: 0.85 }}>Agri Nursery • Online</div>
+                <div style={{ fontSize: '0.75rem', opacity: 0.85 }}>ITM E-Haat • Online</div>
               </div>
             </div>
             <button onClick={() => setIsOpen(false)} style={{ color: '#FFFFFF' }}>

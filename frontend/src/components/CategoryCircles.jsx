@@ -68,8 +68,8 @@ export default function CategoryCircles({ categories = [], onSelectCategory }) {
       id: catName,
       name: catName,
       slug,
-      subtitle: (typeof cat === 'object' && cat.description) || preset.subtitle || 'Hand-curated nursery selection',
-      badge: preset.badge || 'Nursery Fresh',
+      subtitle: (typeof cat === 'object' && cat.description) || preset.subtitle || 'Hand-curated botanical selection',
+      badge: preset.badge || 'Farm Fresh',
       img: (typeof cat === 'object' && cat.image) || preset.img || fallbackImg
     };
   });
@@ -86,7 +86,7 @@ export default function CategoryCircles({ categories = [], onSelectCategory }) {
         <div className="ugaoo-section-header">
           <div>
             <span className="ugaoo-section-sub">Shop by Category</span>
-            <h2 className="ugaoo-section-title">Pick from Our Nursery-Grown Selection</h2>
+            <h2 className="ugaoo-section-title">Pick from Our Farm-Grown Selection</h2>
           </div>
           <p className="ugaoo-section-desc">
             Hand-curated botanical categories designed for every home, balcony, and garden space.

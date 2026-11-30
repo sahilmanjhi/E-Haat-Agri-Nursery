@@ -3,7 +3,6 @@ import {
   Search, Heart, ShoppingBag, MapPin, Sparkles,
   ChevronDown, ChevronRight, X, User, LogOut, Package
 } from 'lucide-react';
-import { CATEGORIES, PRODUCTS } from '../data/products';
 import AnnouncementBar from './AnnouncementBar';
 import { categoryToSlug } from '../utils/categoryUtils';
 
@@ -14,7 +13,7 @@ const NAV_DROPDOWNS = {
       {
         header: "Product Categories",
         items: [
-          { label: "All Products & Nursery", filter: "all", subtitle: "Explore our complete collection" },
+          { label: "All Products & Plants", filter: "all", subtitle: "Explore our complete collection" },
           { label: "Indoor Plants", filter: "Indoor Plants", subtitle: "Air purifiers, low light & more" },
           { label: "Outdoor Plants", filter: "Outdoor Plants", subtitle: "Balcony, palms & sun lovers" },
           { label: "Flowering Plants", filter: "Flowering Plants", subtitle: "Colorful indoor & outdoor blooms" },
@@ -41,7 +40,7 @@ const NAV_DROPDOWNS = {
       {
         header: "By Special Feature",
         items: [
-          { label: "All Indoor Plants", filter: "Indoor Plants", subtitle: "View all indoor nursery plants" },
+          { label: "All Indoor Plants", filter: "Indoor Plants", subtitle: "View all indoor plants" },
           { label: "🍃 Air Purifying Plants", filter: "Indoor Plants:air-purifying", subtitle: "Remove toxins & formaldehyde" },
           { label: "🌙 Low Light Plants", filter: "Indoor Plants:low-light", subtitle: "Great for dark rooms & bedrooms" },
           { label: "🐾 Pet Safe Indoor Plants", filter: "Indoor Plants:pet-friendly", subtitle: "Non-toxic for pets" },
@@ -64,7 +63,7 @@ const NAV_DROPDOWNS = {
       {
         header: "Outdoor Categories",
         items: [
-          { label: "All Outdoor Plants", filter: "Outdoor Plants", subtitle: "View all outdoor nursery plants" },
+          { label: "All Outdoor Plants", filter: "Outdoor Plants", subtitle: "View all outdoor plants" },
           { label: "🪴 Balcony & Terrace Plants", filter: "Outdoor Plants:Balcony", subtitle: "Perfect for high-rise balconies" },
           { label: "🌴 Palms & Tropical Foliage", filter: "Outdoor Plants:bestseller", subtitle: "Lush fronds & air purifiers" },
           { label: "☀️ Sun Loving Hardy Plants", filter: "Outdoor Plants:easy-care", subtitle: "Tolerates direct afternoon sun" }
@@ -158,7 +157,8 @@ export default function Header({
   onOpenOrders,
   onNavigate,
   currentPath = (typeof window !== 'undefined' ? window.location.pathname : '/'),
-  categories = []
+  categories = [],
+  products = []
 }) {
   const [pincode, setPincode] = useState('474001');
   const [showPincodeModal, setShowPincodeModal] = useState(false);
@@ -206,36 +206,66 @@ export default function Header({
     }
   };
 
-  const filteredSearchResults = searchQuery.trim()
-    ? PRODUCTS.filter(p =>
-      p.name.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.category.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      p.botanicalName.toLowerCase().includes(searchQuery.toLowerCase())
-    )
-    : [];
+  const activeProductList = Array.isArray(products) && products.length > 0 ? products : [];
+
+  const filteredSearchResults = (() => {
+    const q = searchQuery.toLowerCase().trim();
+    if (!q) return [];
+
+    // Filter strictly by product name matching the query
+    const matches = activeProductList.filter(p => {
+      const name = (p.name || '').toLowerCase();
+      return name.includes(q);
+    });
+
+    // Rank results so direct prefix matches and word-start matches appear first
+    return matches.sort((a, b) => {
+      const nameA = (a.name || '').toLowerCase();
+      const nameB = (b.name || '').toLowerCase();
+      const aStarts = nameA.startsWith(q);
+      const bStarts = nameB.startsWith(q);
+      if (aStarts && !bStarts) return -1;
+      if (!aStarts && bStarts) return 1;
+
+      const aWordStarts = nameA.split(/\s+/).some(w => w.startsWith(q));
+      const bWordStarts = nameB.split(/\s+/).some(w => w.startsWith(q));
+      if (aWordStarts && !bWordStarts) return -1;
+      if (!aWordStarts && bWordStarts) return 1;
+
+      return nameA.localeCompare(nameB);
+    });
+  })();
 
   const getProductCount = (filter) => {
-    if (!filter || filter === 'all') return PRODUCTS.length;
-    return PRODUCTS.filter(p => {
-      if (filter === 'bestsellers') return p.tag === 'Bestseller' || p.rating >= 4.8;
-      if (filter === 'air-purifying') return p.airPurifying;
-      if (filter === 'pet-friendly') return p.petFriendly;
-      if (filter === 'low-light') return p.light?.toLowerCase().includes('low');
+    if (!filter || filter === 'all') return activeProductList.length;
+    return activeProductList.filter(p => {
+      const pCat = typeof p.category === 'object' ? (p.category?.name || '') : (p.category || '');
+      const pTag = p.tag || '';
+      const pLight = (p.light || '').toLowerCase();
+      const pMaint = (p.maintenance || '').toLowerCase();
+      const pRoom = p.room || '';
+      const isAirPurifying = p.airPurifying || p.air_purifying;
+      const isPetFriendly = p.petFriendly || p.pet_friendly;
+
+      if (filter === 'bestsellers') return pTag === 'Bestseller' || p.rating >= 4.8;
+      if (filter === 'air-purifying') return isAirPurifying;
+      if (filter === 'pet-friendly') return isPetFriendly;
+      if (filter === 'low-light') return pLight.includes('low');
 
       if (filter.includes(':')) {
         const [cat, sub] = filter.split(':');
-        if (cat !== 'all' && p.category !== cat) return false;
-        if (sub === 'air-purifying') return p.airPurifying;
-        if (sub === 'low-light') return p.light?.toLowerCase().includes('low');
-        if (sub === 'pet-friendly') return p.petFriendly;
-        if (sub === 'bestseller' || sub === 'bestsellers') return p.tag === 'Bestseller' || p.rating >= 4.8;
-        if (sub === 'trending') return p.tag === 'Trending' || p.tag === 'Top Rated';
-        if (sub === 'easy-care') return p.maintenance?.toLowerCase().includes('easy') || p.maintenance?.toLowerCase().includes('low') || p.maintenance?.toLowerCase().includes('zero') || p.category === 'Pots & Planters';
-        if (['Bedroom', 'Living Room', 'Balcony', 'Workspace', 'Desk'].includes(sub)) return p.room === sub;
-        if (p.tag === sub) return true;
+        if (cat !== 'all' && pCat.toLowerCase() !== cat.toLowerCase()) return false;
+        if (sub === 'air-purifying') return isAirPurifying;
+        if (sub === 'low-light') return pLight.includes('low');
+        if (sub === 'pet-friendly') return isPetFriendly;
+        if (sub === 'bestseller' || sub === 'bestsellers') return pTag === 'Bestseller' || p.rating >= 4.8;
+        if (sub === 'trending') return pTag === 'Trending' || pTag === 'Top Rated';
+        if (sub === 'easy-care') return pMaint.includes('easy') || pMaint.includes('low') || pMaint.includes('zero') || pCat === 'Pots & Planters';
+        if (['Bedroom', 'Living Room', 'Balcony', 'Workspace', 'Desk'].includes(sub)) return pRoom === sub;
+        if (pTag === sub) return true;
         return true;
       }
-      return p.category === filter;
+      return pCat.toLowerCase() === filter.toLowerCase();
     }).length;
   };
 
@@ -297,7 +327,7 @@ export default function Header({
   };
 
   // Deduplicate navigation categories dynamically by slug to prevent any duplicate tabs
-  const uniqueNavCategories = (categories && categories.length > 0 ? categories : CATEGORIES).reduce((acc, cat) => {
+  const uniqueNavCategories = (categories && categories.length > 0 ? categories : []).reduce((acc, cat) => {
     const catObj = typeof cat === 'string' ? { id: cat, name: cat } : cat;
     const slug = categoryToSlug(catObj.name || catObj.id);
     if (!acc.some(item => categoryToSlug(item.name || item.id) === slug)) {
@@ -332,10 +362,10 @@ export default function Header({
                 {/* Vertical Divider */}
                 <div className="header-logo-divider" />
 
-                {/* ITMU e-Haat Agri Nursery Logo */}
+                {/* ITM E-Haat Logo */}
                 <img
                   src="/images/itmu_ehaat_logo.png"
-                  alt="ITMU e-Haat Agri Nursery"
+                  alt="ITM E-Haat"
                   className="header-ehaat-logo"
                 />
               </div>
@@ -380,18 +410,22 @@ export default function Header({
                             setSearchQuery('');
                           }}
                         >
-                          <img src={product.image} alt={product.name} />
+                          <img 
+                            src={product.image} 
+                            alt={product.name} 
+                            onError={(e) => { e.currentTarget.src = "/images/placeholder_plant.png"; }} 
+                          />
                           <div>
                             <div style={{ fontWeight: '700', fontSize: '0.9rem', color: '#0A4C36' }}>{product.name}</div>
                             <div style={{ fontSize: '0.75rem', color: '#64748B' }}>
-                              {product.category} • <strong style={{ color: '#0A4C36' }}>₹{product.price}</strong>
+                              {typeof product.category === 'object' ? (product.category?.name || '') : product.category}
                             </div>
                           </div>
                         </div>
                       ))
                     ) : (
                       <div style={{ padding: '16px', textAlign: 'center', color: '#64748B', fontSize: '0.85rem' }}>
-                        No plants found for "{searchQuery}". Try searching "Snake Plant" or "Seeds".
+                        No products found for "{searchQuery}".
                       </div>
                     )}
                   </div>

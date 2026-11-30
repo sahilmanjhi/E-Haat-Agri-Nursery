@@ -32,7 +32,7 @@ import {
   Sparkles,
   ShoppingBag
 } from 'lucide-react';
-import { adminVerifySession, fetchAdminDashboardStats, logoutUser } from '../services/api';
+import { adminVerifySession, fetchAdminDashboardStats, adminLogout } from '../services/api';
 
 export default function AdminDashboard({ onLogout, onNavigate }) {
   // Session & Auth
@@ -78,7 +78,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
       try {
         const res = await adminVerifySession();
         if (!isMounted) return;
-        if (res && res.authorized && res.user) {
+        if (res && (res.authorized || res.status === 'success') && res.user) {
           setAdminUser(res.user);
           setAccessDenied(false);
         } else {
@@ -98,20 +98,20 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
   }, []);
 
   // Fetch telemetry metrics
-  const loadStats = async (range = dateRange) => {
-    setDataLoading(true);
+  const loadStats = async (range = dateRange, isSilent = false) => {
+    if (!isSilent) setDataLoading(true);
     setDataError(null);
     try {
       const res = await fetchAdminDashboardStats(range);
       if (res && res.status === 'success') {
         setStats(res);
-      } else {
+      } else if (!isSilent) {
         setDataError(res.message || 'Failed to load statistics.');
       }
     } catch (e) {
-      setDataError('Network connection error.');
+      if (!isSilent) setDataError('Network connection error.');
     } finally {
-      setDataLoading(false);
+      if (!isSilent) setDataLoading(false);
     }
   };
 
@@ -121,10 +121,73 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
     }
   }, [adminUser, dateRange]);
 
+  // Real-time synchronization listeners for instant updates when inventory/stock/orders change
+  useEffect(() => {
+    if (!adminUser) return;
+
+    let debounceTimer = null;
+    const triggerSync = () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      debounceTimer = setTimeout(() => {
+        loadStats(dateRange, true);
+      }, 150);
+    };
+
+    // 1. Same-window admin actions (ehaat_data_changed event)
+    window.addEventListener('ehaat_data_changed', triggerSync);
+
+    // 2. Cross-tab BroadcastChannel instant sync (ehaat_sync channel)
+    let channel = null;
+    try {
+      if (typeof BroadcastChannel !== 'undefined') {
+        channel = new BroadcastChannel('ehaat_sync');
+        channel.onmessage = () => triggerSync();
+      }
+    } catch (err) {
+      // Ignore if not supported
+    }
+
+    // 3. Storage event fallback for cross-tab sync
+    const handleStorage = (e) => {
+      if (!e.key || e.key === 'ehaat_data_sync_timestamp') {
+        triggerSync();
+      }
+    };
+    window.addEventListener('storage', handleStorage);
+
+    // 4. Tab visibility / window focus sync (auto refresh when returning to dashboard)
+    const handleVisibility = () => {
+      if (!document.hidden) {
+        triggerSync();
+      }
+    };
+    window.addEventListener('focus', handleVisibility);
+    document.addEventListener('visibilitychange', handleVisibility);
+
+    // 5. Heartbeat auto-poll every 5s while on dashboard
+    const interval = setInterval(() => {
+      if (!document.hidden) {
+        triggerSync();
+      }
+    }, 5000);
+
+    return () => {
+      if (debounceTimer) clearTimeout(debounceTimer);
+      window.removeEventListener('ehaat_data_changed', triggerSync);
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('focus', handleVisibility);
+      document.removeEventListener('visibilitychange', handleVisibility);
+      clearInterval(interval);
+      if (channel) {
+        try { channel.close(); } catch (e) {}
+      }
+    };
+  }, [adminUser, dateRange]);
+
   // Logout handler
   const handleSignOut = async () => {
     try {
-      await logoutUser();
+      await adminLogout();
     } catch (e) {
       console.error(e);
     } finally {
@@ -187,6 +250,20 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
         window.history.pushState({}, '', '/admin/customers');
         window.dispatchEvent(new PopStateEvent('popstate'));
       }
+    } else if (id === 'reports') {
+      if (onNavigate) {
+        onNavigate('/admin/reports');
+      } else {
+        window.history.pushState({}, '', '/admin/reports');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }
+    } else if (id === 'settings') {
+      if (onNavigate) {
+        onNavigate('/admin/settings');
+      } else {
+        window.history.pushState({}, '', '/admin/settings');
+        window.dispatchEvent(new PopStateEvent('popstate'));
+      }
     } else {
       setActiveNav(id);
     }
@@ -215,18 +292,10 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
   // Real database products ordered by reviews and rating
   const topSellingProducts = stats?.top_selling_products || [];
 
-  // Plant image resolver
-  const getPlantThumb = (img, name) => {
-    if (img && img.startsWith('/images/')) return img;
-    const lower = (name || '').toLowerCase();
-    if (lower.includes('snake')) return '/images/plants/snake_plant.png';
-    if (lower.includes('monstera')) return '/images/plants/monstera.png';
-    if (lower.includes('zz')) return '/images/plants/zz_plant.png';
-    if (lower.includes('lily')) return '/images/plants/peace_lily.png';
-    if (lower.includes('palm') || lower.includes('areca')) return '/images/plants/areca_palm.jpg';
-    if (lower.includes('jade') || lower.includes('money')) return '/images/plants/jade_plant.jpg';
-    if (lower.includes('seed')) return '/images/plants/heirloom_seeds.jpg';
-    return '/images/plants/snake_plant.png';
+  // Plant image resolver - Priority: 1. Exact product image, 2. Default placeholder
+  const getPlantThumb = (img) => {
+    if (img && typeof img === 'string' && img.trim()) return img.trim();
+    return '/images/placeholder_plant.png';
   };
 
   // Low stock alert items from real DB
@@ -307,8 +376,8 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
           <h2>Access Denied</h2>
           <p>{accessMessage || 'You must be logged in as an authorized administrator to view this portal.'}</p>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginTop: 20 }}>
-            <button
-              type="button"
+            <button 
+              type="button" 
               className="itmu-btn-green"
               onClick={() => {
                 if (onLogout) onLogout();
@@ -496,7 +565,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                     <div className="itmu-notif-item">
                       <div className="itmu-notif-dot" />
                       <div>
-                        <p><strong>Nursery Catalog Loaded:</strong> {metrics.total_products} botanical varieties live in database.</p>
+                        <p><strong>Store Catalog:</strong> {metrics.total_products} botanical varieties available.</p>
                         <small>2 min ago</small>
                       </div>
                     </div>
@@ -505,13 +574,6 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                       <div>
                         <p><strong>Stock Health Check:</strong> {metrics.low_stock_products} products below inventory reorder line.</p>
                         <small>15 min ago</small>
-                      </div>
-                    </div>
-                    <div className="itmu-notif-item">
-                      <div className="itmu-notif-dot itmu-notif-dot--blue" />
-                      <div>
-                        <p><strong>Backend Telemetry:</strong> Connected to database backend on port 8000.</p>
-                        <small>1 hr ago</small>
                       </div>
                     </div>
                   </div>
@@ -561,7 +623,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                       className="itmu-profile-action"
                     >
                       <RefreshCw size={14} />
-                      <span>Refresh Telemetry</span>
+                      <span>Refresh</span>
                     </button>
                     <a 
                       href="/" 
@@ -609,7 +671,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                 </span>
               </div>
               <p className="itmu-page-subtitle">
-                Here's what's happening with your nursery business today.
+                Here's what's happening with your ITM E-Haat store today.
               </p>
             </div>
 
@@ -920,7 +982,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                       Real-Time Sales Tracking
                     </strong>
                     <p style={{ color: '#64748B', fontSize: '0.82rem', margin: 0, maxWidth: 420 }}>
-                      No customer transactions have been recorded in the database yet. Sales graphs and revenue curves will populate automatically as orders are placed.
+                      No customer transactions have been recorded yet. Sales graphs and revenue curves will populate automatically as orders are placed.
                     </p>
                   </div>
                 ) : (
@@ -1117,7 +1179,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                     <Box size={18} color="#146B3A" />
                     <h3>Inventory Health</h3>
                   </div>
-                  <p className="itmu-panel-sub">Real-time nursery inventory monitoring</p>
+                  <p className="itmu-panel-sub">Real-time store inventory monitoring</p>
                 </div>
                 <button 
                   type="button" 
@@ -1240,7 +1302,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                           className="itmu-topsell-thumb"
                           onError={(e) => {
                             e.target.onerror = null;
-                            e.target.src = '/images/plants/snake_plant.png';
+                            e.target.src = '/images/placeholder_plant.png';
                           }}
                         />
                         <div className="itmu-topsell-info">
@@ -1276,7 +1338,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                     <ShoppingCart size={18} color="#064E35" />
                     <h3>Recent Orders</h3>
                   </div>
-                  <p className="itmu-panel-sub">Live customer transactions from database</p>
+                  <p className="itmu-panel-sub">Live customer transactions</p>
                 </div>
                 <button 
                   type="button" 
@@ -1387,7 +1449,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                             <CheckCircle2 size={28} color="#146B3A" />
                             <strong style={{ color: '#172B24', fontSize: '0.92rem' }}>All Products In Stock</strong>
                             <span style={{ fontSize: '0.8rem', color: '#64748B' }}>
-                              All {metrics.total_products} items in the database are currently healthy and available.
+                              All {metrics.total_products} catalog items are currently healthy and available.
                             </span>
                           </div>
                         </td>
@@ -1403,34 +1465,42 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                               className="itmu-plant-table-img" 
                               onError={(e) => {
                                 e.target.onerror = null;
-                                e.target.src = '/images/plants/snake_plant.png';
+                                e.target.src = '/images/placeholder_plant.png';
                               }}
                             />
                             <div style={{ display: 'flex', flexDirection: 'column' }}>
                               <span className="itmu-product-name">{prod.name}</span>
-                              {prod.botanical_name && (
+                              {(prod.botanical_name || prod.botanicalName) && (
                                 <small style={{ color: '#94A3B8', fontSize: '0.72rem', fontStyle: 'italic' }}>
-                                  {prod.botanical_name}
+                                  {prod.botanical_name || prod.botanicalName}
                                 </small>
                               )}
                             </div>
                           </td>
-                          <td className={`itmu-td-stock ${prod.current_stock === 0 ? 'itmu-td-stock--zero' : ''}`}>
-                            {prod.current_stock} units
+                          <td className={`itmu-td-stock ${(prod.current_stock ?? prod.stockQuantity ?? 0) === 0 ? 'itmu-td-stock--zero' : ''}`}>
+                            {prod.current_stock ?? prod.stockQuantity ?? 0} units
                           </td>
                           <td>
-                            <span className={`itmu-stock-pill itmu-stock-pill--${prod.status === 'Out of Stock' ? 'out' : 'low'}`}>
-                              <span className={`itmu-pill-dot ${prod.status === 'Out of Stock' ? 'itmu-pill-dot--red' : 'itmu-pill-dot--orange'}`} />
-                              {prod.status}
+                            <span className={`itmu-stock-pill itmu-stock-pill--${(prod.status || prod.stockStatus) === 'Out of Stock' ? 'out' : 'low'}`}>
+                              <span className={`itmu-pill-dot ${(prod.status || prod.stockStatus) === 'Out of Stock' ? 'itmu-pill-dot--red' : 'itmu-pill-dot--orange'}`} />
+                              {prod.status || prod.stockStatus || 'Low Stock'}
                             </span>
                           </td>
                           <td className="itmu-td-action">
                             <button 
                               type="button" 
                               className="itmu-action-dots-btn"
-                              onClick={() => setActiveModal('inventory')}
+                              onClick={() => {
+                                if (onNavigate) {
+                                  onNavigate('/admin/inventory');
+                                } else {
+                                  window.history.pushState({}, '', '/admin/inventory');
+                                  window.dispatchEvent(new PopStateEvent('popstate'));
+                                }
+                              }}
+                              title="Manage Stock in Inventory"
                             >
-                              <MoreHorizontal size={16} />
+                              <ChevronRight size={16} />
                             </button>
                           </td>
                         </tr>
@@ -1452,9 +1522,9 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
           <div className="itmu-modal-card" onClick={(e) => e.stopPropagation()}>
             <div className="itmu-modal-header">
               <div className="itmu-modal-title">
-                {activeModal === 'add_product' && <><Plus size={20} color="#146B3A" /><h3>Nursery Botanical Catalog ({metrics.total_products} Products)</h3></>}
-                {activeModal === 'categories' && <><Layers size={20} color="#146B3A" /><h3>Nursery Categories ({metrics.total_categories} Segments)</h3></>}
-                {activeModal === 'inventory' && <><Box size={20} color="#146B3A" /><h3>Nursery Stock &amp; Inventory Management</h3></>}
+                {activeModal === 'add_product' && <><Plus size={20} color="#146B3A" /><h3>Botanical Catalog ({metrics.total_products} Products)</h3></>}
+                {activeModal === 'categories' && <><Layers size={20} color="#146B3A" /><h3>Store Categories ({metrics.total_categories} Segments)</h3></>}
+                {activeModal === 'inventory' && <><Box size={20} color="#146B3A" /><h3>Stock &amp; Inventory Management</h3></>}
                 {activeModal === 'orders' && <><ShoppingCart size={20} color="#146B3A" /><h3>Customer Orders Fulfillment</h3></>}
                 {activeModal === 'order_detail' && <><ShoppingCart size={20} color="#146B3A" /><h3>Order Details &bull; {selectedOrder?.id}</h3></>}
               </div>
@@ -1468,7 +1538,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                 <div>
                   <div className="itmu-modal-alert">
                     <CheckCircle2 size={18} color="#146B3A" />
-                    <span>Live database records: <strong>{metrics.total_products} botanical varieties</strong> currently active.</span>
+                    <span>Total catalog: <strong>{metrics.total_products} botanical varieties</strong> currently active.</span>
                   </div>
                   <div className="itmu-modal-product-list">
                     {(stats?.catalog_inventory || []).map((p, idx) => (
@@ -1498,7 +1568,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                 <div>
                   <div className="itmu-modal-alert">
                     <Layers size={18} color="#146B3A" />
-                    <span>Existing database records: <strong>{metrics.total_categories} nursery categories</strong> registered.</span>
+                    <span>Active categories: <strong>{metrics.total_categories} categories</strong> registered.</span>
                   </div>
                   <div className="itmu-cat-grid">
                     {(inventoryHealth.category_distribution || []).map((cat, i) => (
@@ -1548,7 +1618,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                   {recentOrders.length === 0 ? (
                     <div style={{ textAlign: 'center', padding: '36px 16px', color: '#64748B' }}>
                       <ShoppingCart size={32} color="#94A3B8" style={{ marginBottom: 8 }} />
-                      <p style={{ margin: 0, fontWeight: 600, color: '#172B24' }}>No Customer Orders in Database</p>
+                      <p style={{ margin: 0, fontWeight: 600, color: '#172B24' }}>No Customer Orders Found</p>
                       <small style={{ color: '#64748B' }}>When customer purchases occur, orders will appear here automatically.</small>
                     </div>
                   ) : (
@@ -1607,7 +1677,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                     </div>
                     <div>
                       <small>Items</small>
-                      <strong>{selectedOrder.items || 'Nursery Plant Assortment'}</strong>
+                      <strong>{selectedOrder.items || 'Botanical Plant Assortment'}</strong>
                     </div>
                   </div>
                 </div>

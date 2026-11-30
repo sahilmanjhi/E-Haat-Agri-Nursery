@@ -39,7 +39,7 @@ export default function CollectionPage({
   useEffect(() => {
     setSubFilter('all');
     if (categorySlug === 'flowers' || (categoryMeta && categoryMeta.slug && categorySlug !== categoryMeta.slug)) {
-      window.history.replaceState(null, '', /collections/);
+      window.history.replaceState(null, '', '/collections/' + (categoryMeta?.slug || 'all'));
     }
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }, [categorySlug, categoryMeta?.slug]);
@@ -258,7 +258,7 @@ export default function CollectionPage({
               <h3 className="empty-state-title">No plants currently matching this filter</h3>
               <p className="empty-state-desc">
                 We couldn't find any varieties in <strong>{categoryMeta.name}</strong> matching your selected filter.
-                Try choosing another filter or browse our complete nursery catalog.
+                Try choosing another filter or browse our complete catalog.
               </p>
               <div className="empty-state-actions">
                 {subFilter !== 'all' && (
@@ -290,7 +290,7 @@ export default function CollectionPage({
             <div className="collection-trust-card">
               <div className="trust-icon-box">🌿</div>
               <h4>100% Farm Fresh Plants</h4>
-              <p>Nurtured by agricultural specialists at ITM University and packed directly from our nursery greenhouse.</p>
+              <p>Nurtured by agricultural specialists at ITM University and packed directly from our campus greenhouse.</p>
             </div>
             <div className="collection-trust-card">
               <div className="trust-icon-box">📦</div>
@@ -300,7 +300,7 @@ export default function CollectionPage({
             <div className="collection-trust-card">
               <div className="trust-icon-box">🔄</div>
               <h4>7-Day Free Replacement</h4>
-              <p>Arrived transit-stressed? Just send a photo on WhatsApp and get a free instant nursery replacement.</p>
+              <p>Arrived transit-stressed? Just send a photo on WhatsApp and get a free instant replacement.</p>
             </div>
             <div className="collection-trust-card">
               <div className="trust-icon-box">🚚</div>

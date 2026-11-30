@@ -326,7 +326,7 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess }) {
               </h2>
 
               <p className="ehaat-auth-subtitle">
-                Access nursery-fresh plants, organic fertilizers, campus harvests, and tailored plant care consultations.
+                Access farm-fresh plants, organic fertilizers, campus harvests, and tailored plant care consultations.
               </p>
 
               <div className="ehaat-auth-perks">
@@ -340,7 +340,7 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess }) {
                   <div className="ehaat-perk-icon">
                     <CheckCircle2 size={16} />
                   </div>
-                  <span>Track live orders &amp; nursery harvest restocks</span>
+                  <span>Track live orders &amp; harvest restocks</span>
                 </div>
                 <div className="ehaat-perk-item">
                   <div className="ehaat-perk-icon">
@@ -352,7 +352,7 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess }) {
 
               <div className="ehaat-auth-footer-badge">
                 <ShieldCheck size={16} />
-                <span>Official ITMU E-Haat Agri-Nursery Portal</span>
+                <span>Official ITM E-Haat Portal</span>
               </div>
             </div>
           </div>
@@ -424,7 +424,7 @@ export default function AuthModal({ isOpen, onClose, onLoginSuccess }) {
                 <div className="ehaat-form-header">
                   <h3 className="ehaat-screen-title">Sign In</h3>
                   <p className="ehaat-screen-desc">
-                    Enter your email or username to access your nursery account.
+                    Enter your email or username to access your ITM E-Haat account.
                   </p>
                 </div>
 

@@ -10,7 +10,7 @@ import {
   CheckCircle2,
   Lock
 } from 'lucide-react';
-import { adminVerifySession, logoutUser } from '../services/api';
+import { adminVerifySession, adminLogout } from '../services/api';
 
 export default function AdminDashboardPlaceholder({ onLogout }) {
   const [adminUser, setAdminUser] = useState(null);
@@ -23,7 +23,7 @@ export default function AdminDashboardPlaceholder({ onLogout }) {
     async function checkAuth() {
       try {
         const res = await adminVerifySession();
-        if (res && res.authorized && res.user) {
+        if (res && (res.authorized || res.status === 'success') && res.user) {
           setAdminUser(res.user);
         } else {
           setAccessDenied(true);
@@ -39,7 +39,7 @@ export default function AdminDashboardPlaceholder({ onLogout }) {
   }, []);
 
   const handleSignOut = async () => {
-    await logoutUser();
+    await adminLogout();
     if (onLogout) {
       onLogout();
     } else {
@@ -141,7 +141,7 @@ export default function AdminDashboardPlaceholder({ onLogout }) {
             <div className="admin-module-card">
               <div className="admin-module-icon"><Package size={24} /></div>
               <h3>Plant Inventory &amp; Stock</h3>
-              <p>10 Live Nursery Products &bull; 7 Active Botanical Categories</p>
+              <p>10 Live Botanical Products &bull; 7 Active Botanical Categories</p>
               <span className="admin-coming-soon">Modules Connecting...</span>
             </div>
 
@@ -155,7 +155,7 @@ export default function AdminDashboardPlaceholder({ onLogout }) {
             <div className="admin-module-card">
               <div className="admin-module-icon"><Users size={24} /></div>
               <h3>Customer Profiles &amp; Roles</h3>
-              <p>Role-based access control, nursery memberships &amp; staff</p>
+              <p>Role-based access control, store memberships &amp; staff</p>
               <span className="admin-coming-soon">Modules Connecting...</span>
             </div>
           </div>
@@ -163,7 +163,7 @@ export default function AdminDashboardPlaceholder({ onLogout }) {
           <div style={{ marginTop: 32, display: 'flex', gap: 12, justifyContent: 'center' }}>
             <a href="/" className="admin-secondary-btn" style={{ textDecoration: 'none', display: 'inline-flex', alignItems: 'center', gap: 8 }}>
               <ArrowLeft size={16} />
-              <span>View Nursery Storefront</span>
+              <span>View Storefront</span>
             </a>
           </div>
         </div>

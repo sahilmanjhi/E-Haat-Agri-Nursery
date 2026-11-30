@@ -80,15 +80,24 @@ class Product(models.Model):
     rating = models.FloatField(default=5.0)
     reviews_count = models.IntegerField(default=0)
     reorder_level = models.IntegerField(default=5)
-    light = models.CharField(max_length=100, blank=True, null=True)
-    water = models.CharField(max_length=100, blank=True, null=True)
+    light = models.TextField(blank=True, null=True)
+    water = models.TextField(blank=True, null=True)
+    humidity = models.TextField(blank=True, null=True)
+    fertilizer = models.TextField(blank=True, null=True)
     pet_friendly = models.BooleanField(default=False)
     air_purifying = models.BooleanField(default=False)
     maintenance = models.CharField(max_length=100, blank=True, null=True)
     room = models.CharField(max_length=100, blank=True, null=True)
     description = models.TextField(blank=True, null=True)
-    image = models.CharField(max_length=500, blank=True, null=True)
-    image_hover = models.CharField(max_length=500, blank=True, null=True)
+    how_to_grow = models.TextField(blank=True, null=True)
+    care_tips = models.TextField(blank=True, null=True)
+    pot_option_enabled = models.BooleanField(default=False)
+    price_without_pot = models.DecimalField(max_digits=10, decimal_places=2, blank=True, null=True)
+    price_with_pot = models.DecimalField(max_digits=10, decimal_places=2, blank=True, null=True)
+    with_pot_price = models.DecimalField(max_digits=10, decimal_places=2, blank=True, null=True)
+    without_pot_price = models.DecimalField(max_digits=10, decimal_places=2, blank=True, null=True)
+    image = models.ImageField(upload_to='products/', blank=True, null=True)
+    image_hover = models.ImageField(upload_to='products/', blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 
@@ -101,6 +110,19 @@ class Product(models.Model):
 
     def __str__(self):
         return self.name
+
+    def save(self, *args, **kwargs):
+        if self.price_with_pot is not None:
+            self.with_pot_price = self.price_with_pot
+        elif self.with_pot_price is not None:
+            self.price_with_pot = self.with_pot_price
+
+        if self.price_without_pot is not None:
+            self.without_pot_price = self.price_without_pot
+        elif self.without_pot_price is not None:
+            self.price_without_pot = self.without_pot_price
+
+        super().save(*args, **kwargs)
 
     category_id: int | None
 
@@ -130,6 +152,17 @@ class Product(models.Model):
         stk = self.stock
         return (getattr(stk, 'quantity', 0) > 0) if stk is not None else True
 
+    def _get_image_url(self, field):
+        """Return a proper URL for an ImageField value."""
+        if not field:
+            return ''
+        name = getattr(field, 'name', None) or str(field)
+        if not name:
+            return ''
+        if name.startswith('http') or name.startswith('/'):
+            return name
+        return f'/media/{name}'
+
     def to_dict(self):
         cat = getattr(self, 'category', None)
         cat_name = getattr(cat, 'name', 'Indoor Plants') if cat is not None else 'Indoor Plants'
@@ -152,6 +185,47 @@ class Product(models.Model):
         else:
             stock_status_str = 'In Stock'
 
+        with_pot_val = float(str(self.price_with_pot or self.with_pot_price)) if (self.price_with_pot is not None or self.with_pot_price is not None) else price_val
+        without_pot_val = float(str(self.price_without_pot or self.without_pot_price)) if (self.price_without_pot is not None or self.without_pot_price is not None) else None
+
+        if self.pot_option_enabled and with_pot_val is not None and without_pot_val is not None:
+            pot_options = [
+                {
+                    'id': 'with_pot',
+                    'name': 'With Pot',
+                    'type': 'with_pot',
+                    'price': with_pot_val,
+                    'extraPrice': 0,
+                    'description': 'Live healthy plant in planter pot'
+                },
+                {
+                    'id': 'without_pot',
+                    'name': 'Without Pot',
+                    'type': 'without_pot',
+                    'price': without_pot_val,
+                    'extraPrice': round(without_pot_val - with_pot_val, 2),
+                    'description': 'Live healthy plant in eco grow bag'
+                }
+            ]
+            display_price = with_pot_val
+        else:
+            pot_options = []
+            display_price = price_val
+
+        how_to_grow_val = self.how_to_grow or (
+            f"1. Placement: Position your {self.name} in a spot with {self.light or 'bright, indirect sunlight'}.\n"
+            f"2. Potting Soil: Use well-draining, aerated botanical potting mix enriched with organic compost.\n"
+            f"3. Initial Watering: {self.water or 'Water thoroughly when the top 1-2 inches of soil feel dry'}. Ensure the drainage hole is free of blockage.\n"
+            "4. Acclimatization: Keep in gentle partial shade for 3 to 5 days after delivery before repotting."
+        )
+
+        care_tips_val = self.care_tips or (
+            f"• Sunlight Routine: {self.light or 'Bright indirect light'}; protect foliage from scorching direct afternoon heat.\n"
+            f"• Watering Frequency: {self.water or 'Water once weekly'}; avoid stagnant standing water in the saucer.\n"
+            "• Leaf Care: Gently wipe leaves with a soft damp cloth every month to remove dust and boost photosynthesis.\n"
+            "• Feeding Schedule: Feed with organic seaweed or vermicompost once every 4 weeks during active growth seasons."
+        )
+
         return {
             'id': str(prod_id),
             'rawId': prod_id,
@@ -160,7 +234,15 @@ class Product(models.Model):
             'category': cat_name,
             'categoryId': getattr(self, 'category_id', None),
             'tag': self.tag or '',
-            'price': price_val,
+            'price': display_price,
+            'potOptionEnabled': self.pot_option_enabled,
+            'pot_option_enabled': self.pot_option_enabled,
+            'priceWithPot': with_pot_val,
+            'price_with_pot': with_pot_val,
+            'withPotPrice': with_pot_val,
+            'priceWithoutPot': without_pot_val,
+            'price_without_pot': without_pot_val,
+            'withoutPotPrice': without_pot_val,
             'originalPrice': orig_price_val,
             'discount': self.discount,
             'createdAt': created_at_str,
@@ -170,30 +252,29 @@ class Product(models.Model):
             'stockQuantity': stk_qty,
             'reorderLevel': eff_reorder,
             'stockStatus': stock_status_str,
-            'light': self.light or 'Bright Indirect Sunlight',
-            'water': self.water or 'Once a week',
+            'light': self.light or '',
+            'water': self.water or '',
+            'humidity': self.humidity or '',
+            'fertilizer': self.fertilizer or '',
             'petFriendly': self.pet_friendly,
             'airPurifying': self.air_purifying,
             'maintenance': self.maintenance or 'Easy / Low Maintenance',
             'room': self.room or 'Living Room',
             'description': self.description or '',
-            'image': self.image or '/images/plants/snake_plant.png',
-            'imageHover': self.image_hover or self.image or '/images/plants/snake_plant.png',
+            'howToGrow': how_to_grow_val,
+            'careTips': care_tips_val,
+            'image': self._get_image_url(self.image) or '/images/placeholder_plant.png',
+            'imageHover': self._get_image_url(self.image_hover) or self._get_image_url(self.image) or '/images/placeholder_plant.png',
             'gallery': [
-                self.image or '/images/plants/snake_plant.png',
-                self.image_hover or '/images/plants/snake_plant.png'
+                self._get_image_url(self.image) or '/images/placeholder_plant.png',
+                self._get_image_url(self.image_hover) or self._get_image_url(self.image) or '/images/placeholder_plant.png'
             ],
-            'potOptions': [
-                {'id': 'white', 'name': 'White Self-Watering Pot', 'hex': '#FFFFFF', 'extraPrice': 0},
-                {'id': 'terracotta', 'name': 'Terracotta Planter', 'hex': '#C86446', 'extraPrice': 100},
-                {'id': 'emerald', 'name': 'Emerald Gloss Ceramic', 'hex': '#0A4C36', 'extraPrice': 200}
-            ],
-            'sizeOptions': ['Small (6")', 'Medium (8")', 'Large (10")'],
+            'potOptions': pot_options,
             'careSpecs': {
-                'sunlight': 'Thrives in indirect sunlight. Can handle dark corners as well as bright spots.',
-                'watering': 'Water only when top soil is dry. Overwatering is harmful.',
-                'humidity': 'Tolerates normal room humidity.',
-                'fertilizer': 'Feed with organic liquid fertilizer once a month.'
+                'sunlight': self.light or '',
+                'watering': self.water or '',
+                'humidity': self.humidity or '',
+                'fertilizer': self.fertilizer or ''
             }
         }
 
@@ -243,6 +324,17 @@ class Stock(models.Model):
     def is_out_of_stock(self):
         qty = int(getattr(self, 'quantity', 0) or 0)
         return qty <= 0
+
+    def _get_image_url(self, field):
+        """Return a proper URL for an ImageField value."""
+        if not field:
+            return ''
+        name = getattr(field, 'name', None) or str(field)
+        if not name:
+            return ''
+        if name.startswith('http') or name.startswith('/'):
+            return name
+        return f'/media/{name}'
 
     def to_dict(self):
         stock_pk = getattr(self, 'id', getattr(self, 'pk', None))
@@ -317,6 +409,10 @@ class UserProfile(models.Model):
         related_name='user_profiles'
     )
     phone_number = models.CharField(max_length=20, blank=True, null=True, db_index=True)
+    address = models.TextField(blank=True, null=True)
+    city = models.CharField(max_length=100, blank=True, null=True)
+    state = models.CharField(max_length=100, blank=True, null=True)
+    pincode = models.CharField(max_length=20, blank=True, null=True)
 
     objects = models.Manager()
 
@@ -337,7 +433,9 @@ class Order(models.Model):
 
     STATUS_CHOICES = [
         ('Pending', 'Pending'),
+        ('Confirmed', 'Confirmed'),
         ('Processing', 'Processing'),
+        ('Shipped', 'Shipped'),
         ('Dispatched', 'Dispatched'),
         ('Out for Delivery', 'Out for Delivery'),
         ('Delivered', 'Delivered'),
@@ -357,6 +455,10 @@ class Order(models.Model):
     total_amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
     status = models.CharField(max_length=50, choices=STATUS_CHOICES, default='Pending')
     shipping_address = models.TextField(blank=True, null=True)
+    address = models.TextField(blank=True, null=True)
+    city = models.CharField(max_length=100, blank=True, null=True)
+    state = models.CharField(max_length=100, blank=True, null=True)
+    pincode = models.CharField(max_length=20, blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     objects = models.Manager()
@@ -406,8 +508,13 @@ class Order(models.Model):
                     item_list = []
         created_at_dt = getattr(self, 'created_at', None)
         if hasattr(created_at_dt, 'strftime'):
-            formatted_dt = created_at_dt.strftime('%d %b %Y, %I:%M %p')
-            created_at_iso = created_at_dt.strftime('%Y-%m-%d %H:%M:%S')
+            from django.utils import timezone
+            try:
+                local_dt = timezone.localtime(created_at_dt)
+            except Exception:
+                local_dt = created_at_dt
+            formatted_dt = local_dt.strftime('%d %b %Y, %I:%M %p')
+            created_at_iso = local_dt.strftime('%Y-%m-%d %H:%M:%S')
         else:
             formatted_dt = str(created_at_dt or '')
             created_at_iso = str(created_at_dt or '')
@@ -429,11 +536,47 @@ class Order(models.Model):
             if hasattr(cust, 'profile') and cust.profile:
                 cust_phone = getattr(cust.profile, 'phone_number', '') or ''
 
+        ship_addr = str(getattr(self, 'shipping_address', '') or '')
+        if not cust_phone:
+            import re
+            m = re.search(r'Phone:\s*([^\)\,\s]+)', ship_addr)
+            if m:
+                cust_phone = m.group(1).strip()
+        if not cust_email:
+            import re
+            m = re.search(r'\[Email:\s*([^\]]+)\]', ship_addr)
+            if m:
+                cust_email = m.group(1).strip()
+
         if not cust_name:
             cust_name = f"Customer #{cust_id}" if cust_id else "Guest Customer"
 
         ord_num = str(getattr(self, 'order_number', order_pk))
         ship_addr = str(getattr(self, 'shipping_address', '') or '')
+
+        ord_addr = getattr(self, 'address', '') or ''
+        ord_city = getattr(self, 'city', '') or ''
+        ord_state = getattr(self, 'state', '') or ''
+        ord_pin = getattr(self, 'pincode', '') or ''
+
+        # Dynamic fallback parsing from shipping_address if fields are blank
+        if not ord_pin and ship_addr:
+            import re
+            m = re.search(r'\b([1-9][0-9]{5})\b', ship_addr)
+            if m:
+                ord_pin = m.group(1)
+        if not ord_addr and ship_addr:
+            clean_s = ship_addr.split('(Phone:')[0].split('[Email:')[0].strip()
+            ord_addr = clean_s
+
+        delivery_display = ord_addr or ship_addr or 'No address provided'
+        if ord_city or ord_state or ord_pin:
+            loc_parts = [p for p in [ord_city, ord_state] if p]
+            loc_str = ', '.join(loc_parts)
+            if ord_pin:
+                loc_str = f"{loc_str} - {ord_pin}" if loc_str else ord_pin
+            if loc_str and loc_str not in delivery_display:
+                delivery_display = f"{delivery_display}, {loc_str}"
 
         return {
             'id': order_pk,
@@ -451,13 +594,14 @@ class Order(models.Model):
             'customerEmail': cust_email,
             'customer_phone': cust_phone,
             'customerPhone': cust_phone,
-            'shipping_address': ship_addr,
-            'shippingAddress': ship_addr,
-            'delivery_address': ship_addr,
-            'deliveryAddress': ship_addr,
-            'city': 'Gwalior',
-            'state': 'Madhya Pradesh',
-            'pincode': '',
+            'shipping_address': ship_addr or delivery_display,
+            'shippingAddress': ship_addr or delivery_display,
+            'delivery_address': delivery_display,
+            'deliveryAddress': delivery_display,
+            'address': ord_addr,
+            'city': ord_city,
+            'state': ord_state,
+            'pincode': ord_pin,
             'payment_method': 'Online',
             'paymentMethod': 'Online',
             'payment_status': 'paid',
@@ -501,6 +645,8 @@ class OrderItem(models.Model):
         db_column='product_id'
     )
     quantity = models.PositiveIntegerField(default=1)
+    pot_option = models.CharField(max_length=150, blank=True, null=True, default=None)
+    has_pot = models.BooleanField(default=True)
     unit_price = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
     subtotal = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
 
@@ -536,7 +682,15 @@ class OrderItem(models.Model):
 
     @property
     def product_image(self):
-        return self.product.image if (self.product and self.product.image) else '/images/plants/snake_plant.png'
+        prod = self.product
+        if prod and prod.image:
+            img = prod.image
+            # ImageField returns file object; name is the relative path
+            img_name = getattr(img, 'name', None) or str(img)
+            if img_name and not img_name.startswith('/') and not img_name.startswith('http'):
+                return f'/media/{img_name}'
+            return img_name
+        return '/images/placeholder_plant.png'
 
     def to_dict(self):
         item_pk = getattr(self, 'id', getattr(self, 'pk', None))
@@ -547,7 +701,7 @@ class OrderItem(models.Model):
 
         prod = getattr(self, 'product', None)
         p_name = prod.name if prod else f'Product #{prod_id_val}'
-        p_img = prod.image if (prod and getattr(prod, 'image', None)) else '/images/plants/snake_plant.png'
+        p_img = prod._get_image_url(prod.image) if (prod and getattr(prod, 'image', None)) else '/images/placeholder_plant.png'
 
         return {
             'id': item_pk,
@@ -559,8 +713,9 @@ class OrderItem(models.Model):
             'product_name': p_name,
             'image': p_img,
             'product_image': p_img,
-            'pot': 'Standard Pot',
-            'pot_option': 'Standard Pot',
+            'pot': getattr(self, 'pot_option', 'With Pot') or 'With Pot',
+            'pot_option': getattr(self, 'pot_option', 'With Pot') or 'With Pot',
+            'has_pot': getattr(self, 'has_pot', True),
             'size': 'Medium',
             'size_option': 'Medium',
             'price': unit_price_val,
@@ -641,6 +796,8 @@ class CartItem(models.Model):
         db_column='product_id'
     )
     quantity = models.PositiveIntegerField(default=1)
+    pot_option = models.CharField(max_length=150, blank=True, null=True, default='With Pot (White Self-Watering Planter)')
+    has_pot = models.BooleanField(default=True)
 
     objects = models.Manager()
 
@@ -660,22 +817,38 @@ class CartItem(models.Model):
     @property
     def subtotal(self) -> float:
         prod = getattr(self, 'product', None)
-        p_price = float(str(getattr(prod, 'price', 0) or 0)) if prod else 0.0
+        if not prod:
+            return 0.0
         qty = int(getattr(self, 'quantity', 1) or 1)
-        return round(p_price * qty, 2)
+        pot_opt = getattr(self, 'pot_option', '') or ''
+        has_p = getattr(self, 'has_pot', True)
+
+        if getattr(prod, 'pot_option_enabled', False):
+            if not has_p or 'without' in pot_opt.lower():
+                w_out = getattr(prod, 'price_without_pot', None) or getattr(prod, 'without_pot_price', None)
+                unit_p = float(str(w_out)) if w_out is not None else float(str(getattr(prod, 'price', 0) or 0))
+            else:
+                w_pot = getattr(prod, 'price_with_pot', None) or getattr(prod, 'with_pot_price', None)
+                unit_p = float(str(w_pot)) if w_pot is not None else float(str(getattr(prod, 'price', 0) or 0))
+        else:
+            unit_p = float(str(getattr(prod, 'price', 0) or 0))
+
+        return round(unit_p * qty, 2)
 
     def to_dict(self):
         item_pk = getattr(self, 'id', getattr(self, 'pk', None))
         cart_id_val = getattr(self, 'cart_id', None)
         prod_id_val = getattr(self, 'product_id', None)
         qty = int(getattr(self, 'quantity', 1) or 1)
+        pot_opt = getattr(self, 'pot_option', 'With Pot') or 'With Pot'
+        has_p = getattr(self, 'has_pot', True)
 
         prod = getattr(self, 'product', None)
         product_data = prod.to_dict() if prod and hasattr(prod, 'to_dict') else None
         p_name = getattr(prod, 'name', 'Plant') if prod else 'Plant'
-        p_price = float(str(getattr(prod, 'price', 0) or 0)) if prod else 0.0
-        p_img = getattr(prod, 'image', None) or '/images/plants/snake_plant.png'
-        subtotal_val = round(p_price * qty, 2)
+        subtotal_val = self.subtotal
+        unit_p = round(subtotal_val / qty, 2) if qty > 0 else 0.0
+        p_img = prod._get_image_url(prod.image) if (prod and getattr(prod, 'image', None)) else '/images/placeholder_plant.png'
 
         return {
             'id': item_pk,
@@ -686,8 +859,10 @@ class CartItem(models.Model):
             'product_id': prod_id_val,
             'productId': prod_id_val,
             'quantity': qty,
+            'pot_option': pot_opt,
+            'has_pot': has_p,
             'name': p_name,
-            'price': p_price,
+            'price': unit_p,
             'image': p_img,
             'subtotal': subtotal_val,
             'product_details': product_data,

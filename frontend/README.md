@@ -1,6 +1,6 @@
-# ITMU E-Haat - Agri Nursery
+# ITMU E-Haat - ITM E-Haat
 
-An online agricultural and plant nursery platform for ITM University E-Haat, featuring botanical catalog management, role-based admin controls, order tracking, and live cart checkout.
+An online agricultural and plant store platform for ITM University E-Haat, featuring botanical catalog management, role-based admin controls, order tracking, and live cart checkout.
 
 ## Overview
 - **Storefront**: Browse indoor plants, flowering varieties, fruit plants, and medicinal herbs.

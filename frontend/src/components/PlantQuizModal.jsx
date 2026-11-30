@@ -1,8 +1,7 @@
 import React, { useState } from 'react';
 import { X, Sparkles, Sun, Home, ShieldCheck, HeartHandshake, CheckCircle2 } from 'lucide-react';
-import { PRODUCTS } from '../data/products';
 
-export default function PlantQuizModal({ isOpen, onClose, onAddToCart, onQuickView, user, onOpenAuth }) {
+export default function PlantQuizModal({ isOpen, onClose, onAddToCart, onQuickView, user, onOpenAuth, products = [] }) {
   if (!isOpen) return null;
 
   const [step, setStep] = useState(1);
@@ -22,12 +21,42 @@ export default function PlantQuizModal({ isOpen, onClose, onAddToCart, onQuickVi
     }
   };
 
-  // Filter recommendations based on quiz choices
-  const recommendedPlants = PRODUCTS.filter(p => {
-    if (answers.priority === 'Pet Safe' && !p.petFriendly) return false;
-    if (answers.priority === 'Air Purifying' && !p.airPurifying) return false;
+  const activeProducts = Array.isArray(products) && products.length > 0 ? products : [];
+
+  // Filter recommendations based on quiz choices using dynamic database products
+  let matchedList = activeProducts.filter(p => {
+    const isAirPurifying = Boolean(p.airPurifying || p.air_purifying);
+    const isPetFriendly = Boolean(p.petFriendly || p.pet_friendly);
+    const pMaintenance = String(p.maintenance || '').toLowerCase();
+    const pLight = String(p.light || '').toLowerCase();
+
+    if (answers.priority === 'Pet Safe' && !isPetFriendly) return false;
+    if (answers.priority === 'Air Purifying' && !isAirPurifying) return false;
+    if (answers.priority === 'Low Maintenance' && pMaintenance && !/easy|low|zero/i.test(pMaintenance)) return false;
+
+    if (answers.light && pLight) {
+      if (/low|shade/i.test(answers.light) && !/low|shade|indirect/i.test(pLight)) return false;
+      if (/direct/i.test(answers.light) && !/direct|sun/i.test(pLight)) return false;
+    }
     return true;
-  }).slice(0, 3);
+  });
+
+  // Soft fallback if filters are too strict
+  if (matchedList.length < 2) {
+    matchedList = activeProducts.filter(p => {
+      const isAirPurifying = Boolean(p.airPurifying || p.air_purifying);
+      const isPetFriendly = Boolean(p.petFriendly || p.pet_friendly);
+      if (answers.priority === 'Pet Safe' && !isPetFriendly) return false;
+      if (answers.priority === 'Air Purifying' && !isAirPurifying) return false;
+      return true;
+    });
+  }
+
+  if (matchedList.length === 0) {
+    matchedList = activeProducts;
+  }
+
+  const recommendedPlants = matchedList.slice(0, 3);
 
   return (
     <div className="modal-overlay">
@@ -199,6 +228,7 @@ export default function PlantQuizModal({ isOpen, onClose, onAddToCart, onQuickVi
                   <img 
                     src={product.image} 
                     alt={product.name} 
+                    onError={(e) => { e.currentTarget.src = "/images/placeholder_plant.png"; }}
                     style={{ width: '60px', height: '60px', borderRadius: '8px', objectFit: 'cover' }}
                   />
                   <div style={{ flex: 1 }}>
@@ -210,7 +240,7 @@ export default function PlantQuizModal({ isOpen, onClose, onAddToCart, onQuickVi
                   <button 
                     className="add-cart-btn"
                     onClick={() => {
-                      onAddToCart(product, product.potOptions ? product.potOptions[0] : null);
+                      onAddToCart(product);
                       onClose();
                     }}
                   >
