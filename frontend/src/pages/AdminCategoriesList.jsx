@@ -270,23 +270,23 @@ export default function AdminCategoriesList({ onNavigate, onLogout }) {
       </div>
 
       {/* Header Banner */}
-      <section className="itmu-products-header-card">
-        <div className="itmu-products-header-info">
-          <div className="itmu-products-title-group">
-            <h1 className="itmu-page-title">Category Management</h1>
-            <span className="itmu-products-count-pill">
+      <section className="itmu-products-header-card itmu-categories-header-card">
+        <div className="itmu-products-header-info itmu-cat-header-info">
+          <div className="itmu-products-title-group itmu-cat-title-group">
+            <h1 className="itmu-page-title itmu-cat-hero-title">Category Management</h1>
+            <span className="itmu-products-count-pill itmu-cat-count-pill">
               {filteredCategories.length} {filteredCategories.length === 1 ? 'Category' : 'Categories'}
             </span>
           </div>
-          <p className="itmu-page-subtitle">
-            Manage your catalog taxonomy, configure plant departments, and organize botanical collections.
+          <p className="itmu-page-subtitle itmu-cat-hero-subtitle">
+            Create, manage, and organize your product categories with ease
           </p>
         </div>
 
-        <div className="itmu-products-header-buttons">
+        <div className="itmu-products-header-buttons itmu-cat-header-buttons">
           <button
             type="button"
-            className="itmu-btn-outline"
+            className="itmu-btn-outline itmu-cat-refresh-btn"
             onClick={() => loadCategories(true)}
             disabled={refreshing}
             title="Refresh categories"
@@ -297,7 +297,7 @@ export default function AdminCategoriesList({ onNavigate, onLogout }) {
 
           <button
             type="button"
-            className="itmu-btn-primary"
+            className="itmu-btn-primary itmu-cat-add-btn"
             onClick={handleOpenAdd}
           >
             <Plus size={18} />

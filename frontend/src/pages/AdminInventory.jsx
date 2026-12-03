@@ -375,39 +375,138 @@ export default function AdminInventory({ onLogout, onNavigate }) {
         </div>
       )}
 
-      {/* Main Breadcrumb Header */}
-      <div className="itmu-breadcrumb-row">
-        <span className="itmu-bc-link" onClick={() => onNavigate ? onNavigate('/admin/dashboard') : null}>
-          Dashboard
-        </span>
-        <span className="itmu-bc-slash">&gt;</span>
-        <span className="itmu-bc-active">Inventory Management</span>
-      </div>
+      <section className="itmu-inv-hero-banner" aria-label="Inventory and Stock Management Header">
+        <div className="itmu-inv-hero-glow itmu-inv-hero-glow--top" aria-hidden="true" />
+        <div className="itmu-inv-hero-glow itmu-inv-hero-glow--right" aria-hidden="true" />
 
-      <div className="itmu-page-header-banner">
-        <div>
-          <h1 className="itmu-page-title">
-            Inventory & Stock Management
-            <span className="itmu-leaf-pill">
-              <Boxes size={16} color="#146B3A" />
+        <div className="itmu-inv-hero-left">
+          <div className="itmu-breadcrumb-row itmu-inv-hero-breadcrumb">
+            <button
+              type="button"
+              className="itmu-bc-link itmu-bc-btn"
+              onClick={() => (onNavigate ? onNavigate('/admin/dashboard') : null)}
+            >
+              Dashboard
+            </button>
+            <span className="itmu-bc-slash">&gt;</span>
+            <span className="itmu-bc-active">Inventory Management</span>
+          </div>
+
+          <div className="itmu-inv-hero-title-row">
+            <span className="itmu-inv-hero-icon-box" aria-hidden="true">
+              <Boxes size={22} />
             </span>
-          </h1>
-          <p className="itmu-page-subtitle">
-            Monitor real-time live greenhouse stock quantities, automate reorder triggers, and replenish multi-department inventories.
+            <h1 className="itmu-inv-hero-title">Inventory &amp; Stock Management</h1>
+          </div>
+
+          <p className="itmu-inv-hero-subtitle">
+            Monitor real-time stock levels, track product availability, and manage inventory efficiently.
           </p>
+
+          <div className="itmu-inventory-header-stats">
+            <div className="itmu-inv-badge-stat">
+              <span className="itmu-inv-stat-icon" aria-hidden="true">
+                <ShieldCheck size={16} />
+              </span>
+              <div className="itmu-inv-stat-copy">
+                <span className="itmu-badge-stat-label">Health Index</span>
+                <span className="itmu-badge-stat-value">{metrics.health_percentage}%</span>
+              </div>
+            </div>
+            <div className="itmu-inv-badge-stat">
+              <span className="itmu-inv-stat-icon" aria-hidden="true">
+                <Layers size={16} />
+              </span>
+              <div className="itmu-inv-stat-copy">
+                <span className="itmu-badge-stat-label">Total Units</span>
+                <span className="itmu-badge-stat-value">{metrics.total_units}</span>
+              </div>
+            </div>
+          </div>
         </div>
 
-        <div className="itmu-inventory-header-stats">
-          <div className="itmu-inv-badge-stat">
-            <span className="itmu-badge-stat-label">Health Index</span>
-            <span className="itmu-badge-stat-value">{metrics.health_percentage}%</span>
-          </div>
-          <div className="itmu-inv-badge-stat">
-            <span className="itmu-badge-stat-label">Total Units</span>
-            <span className="itmu-badge-stat-value">{metrics.total_units}</span>
+        <div className="itmu-inv-hero-divider" aria-hidden="true" />
+
+        <div className="itmu-inv-hero-visual" aria-hidden="true">
+          <div className="itmu-inv-showcase">
+            <div className="itmu-inv-showcase-halo" />
+            <div className="itmu-inv-showcase-ring" />
+
+            <svg
+              className="itmu-inv-leaf-accent itmu-inv-leaf-accent--top"
+              viewBox="0 0 32 32"
+              fill="none"
+            >
+              <path
+                d="M27 5C17 5 9 11 6 22C16 22 24 15 27 5Z"
+                fill="rgba(4, 120, 87, 0.24)"
+              />
+              <path
+                d="M6 26C10 19 17 12 25 7"
+                stroke="#047857"
+                strokeOpacity="0.45"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+              />
+            </svg>
+
+            <svg
+              className="itmu-inv-leaf-accent itmu-inv-leaf-accent--bottom"
+              viewBox="0 0 28 28"
+              fill="none"
+            >
+              <path
+                d="M23 6C15 7 9 12 7 21C15 20 21 15 23 6Z"
+                fill="rgba(6, 78, 59, 0.16)"
+              />
+            </svg>
+
+            <div className="itmu-inv-shelf-cluster">
+              <div className="itmu-inv-pot-card itmu-inv-pot-card--left">
+                <img
+                  src="/images/plants/ribbed_planter.png"
+                  alt=""
+                  className="itmu-inv-pot-img"
+                />
+              </div>
+
+              <div className="itmu-inv-pot-card itmu-inv-pot-card--center">
+                <img
+                  src="/images/hero/bring_nature_indoors.jpg"
+                  alt=""
+                  className="itmu-inv-pot-img"
+                />
+              </div>
+
+              <div className="itmu-inv-pot-card itmu-inv-pot-card--right">
+                <img
+                  src="/images/plants/snake_plant.png"
+                  alt=""
+                  className="itmu-inv-pot-img"
+                />
+              </div>
+            </div>
+
+            <div className="itmu-inv-shelf-bar" />
           </div>
         </div>
-      </div>
+
+        <svg
+          className="itmu-inv-hero-wave"
+          viewBox="0 0 1200 72"
+          preserveAspectRatio="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M0,48 C280,14 560,68 890,34 C1040,19 1135,24 1200,38 L1200,72 L0,72 Z"
+            fill="rgba(4, 120, 87, 0.08)"
+          />
+          <path
+            d="M0,58 C340,38 690,72 1020,44 C1110,36 1165,40 1200,48 L1200,72 L0,72 Z"
+            fill="rgba(6, 78, 59, 0.09)"
+          />
+        </svg>
+      </section>
 
       {/* =========================================================================
           1. TELEMETRY KPI METRICS GRID
