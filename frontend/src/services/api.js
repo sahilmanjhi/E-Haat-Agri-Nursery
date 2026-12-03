@@ -1390,6 +1390,41 @@ export async function deleteAdminCustomer(id) {
   }
 }
 
+/**
+ * Global admin search across Products, Orders, and Customers in the database.
+ */
+export async function adminGlobalSearch(query, { limit = 5, signal } = {}) {
+  try {
+    const params = new URLSearchParams();
+    params.append('q', query || '');
+    params.append('limit', String(limit));
+
+    const res = await fetch(`${API_BASE}/admin/search/?${params.toString()}`, {
+      headers: getAdminAuthHeaders(),
+      credentials: 'include',
+      signal,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        status: 'error',
+        code: data.code || `HTTP_${res.status}`,
+        message: data.message || 'Search failed.'
+      };
+    }
+    return data;
+  } catch (err) {
+    if (err?.name === 'AbortError') {
+      return { status: 'aborted' };
+    }
+    return {
+      status: 'error',
+      code: 'NETWORK_ERROR',
+      message: 'Network error during global search.'
+    };
+  }
+}
+
 
 
 

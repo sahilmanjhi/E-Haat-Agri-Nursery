@@ -42,6 +42,7 @@ urlpatterns = [
     path('auth/admin/verify/', views.admin_verify, name='admin_verify'),
     path('auth/admin/logout/', views.admin_logout, name='admin_logout'),
     path('auth/admin/dashboard-stats/', views.admin_dashboard_stats, name='admin_dashboard_stats'),
+    path('admin/search/', views.admin_global_search, name='admin_global_search'),
     path('admin/orders/', views.admin_orders_list, name='admin_orders_list'),
     path('admin/orders/<str:pk>/', views.admin_order_detail, name='admin_order_detail'),
     path('admin/orders/<str:pk>/delete/', views.admin_order_delete, name='admin_order_delete'),

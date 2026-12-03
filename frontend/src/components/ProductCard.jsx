@@ -1,34 +1,21 @@
 import React from 'react';
-import { Heart, Star, ShoppingBag, Eye, Sun, Droplets, ShieldAlert, Lock } from 'lucide-react';
+import { Star, ShoppingBag, Eye, Sun, Droplets, ShieldAlert, Lock } from 'lucide-react';
 
 export default function ProductCard({ 
   product, 
   onQuickView, 
   onAddToCart, 
-  isWishlisted, 
-  onToggleWishlist,
-  user,
-  onOpenAuth
+  user, 
+  onOpenAuth 
 }) {
   return (
     <div className="product-card">
-      {/* Badges & Wishlist */}
+      {/* Badges */}
       {(!product.inStock || product.stockQuantity <= 0 || product.stockStatus === 'Out of Stock') ? (
         <div className="card-badge" style={{ backgroundColor: '#DC2626', color: '#FFFFFF' }}>Out of Stock</div>
       ) : (
         product.tag && <div className="card-badge">{product.tag}</div>
       )}
-
-      <button 
-        className={`wishlist-btn ${isWishlisted ? 'active' : ''}`}
-        onClick={(e) => {
-          e.stopPropagation();
-          onToggleWishlist(product);
-        }}
-        title="Add to Wishlist"
-      >
-        <Heart size={18} fill={isWishlisted ? '#E11D48' : 'none'} />
-      </button>
 
       {/* Image Container */}
       <div className="card-image-container" onClick={() => onQuickView(product)} style={{ cursor: 'pointer' }}>

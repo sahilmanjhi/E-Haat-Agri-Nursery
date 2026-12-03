@@ -1,13 +1,11 @@
 import { fetchProductDetail } from '../services/api';
 import React, { useState, useEffect } from 'react';
-import { X, Star, Sun, Droplets, ShieldCheck, Heart, ShoppingBag, Truck, Award, Check, Lock } from 'lucide-react';
+import { X, Star, Sun, Droplets, ShieldCheck, ShoppingBag, Truck, Award, Check, Lock } from 'lucide-react';
 
 export default function ProductQuickViewModal({ 
   product, 
   onClose, 
   onAddToCart, 
-  isWishlisted, 
-  onToggleWishlist,
   user,
   onOpenAuth
 }) {
@@ -305,14 +303,6 @@ export default function ProductQuickViewModal({
                   <span>Add {quantity} to Cart • ₹{totalPrice}</span>
                 </button>
               )}
-
-              <button 
-                className="wishlist-btn" 
-                style={{ position: 'static', width: '48px', height: '48px' }}
-                onClick={() => onToggleWishlist(product)}
-              >
-                <Heart size={20} fill={isWishlisted ? '#E11D48' : 'none'} />
-              </button>
             </div>
 
             {/* Plant Care Details Breakdown */}

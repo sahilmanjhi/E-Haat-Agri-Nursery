@@ -12,6 +12,7 @@ import {
   Bell,
   Search,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
   TrendingUp,
   TrendingDown,
@@ -33,6 +34,36 @@ import {
   ShoppingBag
 } from 'lucide-react';
 import { adminVerifySession, fetchAdminDashboardStats, adminLogout } from '../services/api';
+import AdminGlobalSearch from '../components/AdminGlobalSearch';
+
+/**
+ * Returns a local-time-aware greeting for the Admin Dashboard welcome banner.
+ * - 5:00 AM – 11:59 AM  -> Good Morning, Admin!
+ * - 12:00 PM – 4:59 PM  -> Good Afternoon, Admin!
+ * - 5:00 PM – 8:59 PM   -> Good Evening, Admin!
+ * - 9:00 PM – 4:59 AM   -> Good Night, Admin!
+ */
+export function getGreetingByHour(date = new Date()) {
+  const hour = date.getHours();
+  if (hour >= 5 && hour < 12) return 'Good Morning, Admin!';
+  if (hour >= 12 && hour < 17) return 'Good Afternoon, Admin!';
+  if (hour >= 17 && hour < 21) return 'Good Evening, Admin!';
+  return 'Good Night, Admin!';
+}
+
+function getMsUntilNextGreetingChange(now = new Date()) {
+  const boundaries = [5, 12, 17, 21];
+  const currentHour = now.getHours();
+  const nextBoundary = boundaries.find((b) => b > currentHour);
+  const next = new Date(now);
+  if (nextBoundary !== undefined) {
+    next.setHours(nextBoundary, 0, 0, 0);
+  } else {
+    next.setDate(next.getDate() + 1);
+    next.setHours(5, 0, 0, 0);
+  }
+  return Math.max(1000, next.getTime() - now.getTime());
+}
 
 export default function AdminDashboard({ onLogout, onNavigate }) {
   // Session & Auth
@@ -52,7 +83,24 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
   // UI States
   const [activeNav, setActiveNav] = useState('dashboard');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('itmu_admin_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+
+  const toggleSidebarCollapse = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('itmu_admin_sidebar_collapsed', String(next));
+      } catch {}
+      return next;
+    });
+  };
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
   const [activeModal, setActiveModal] = useState(null); // 'add_product' | 'categories' | 'inventory' | 'orders' | 'order_detail'
   const [selectedOrder, setSelectedOrder] = useState(null);
@@ -62,12 +110,42 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
     document.title = 'ITMU E-Haat — Admin Dashboard';
   }, []);
 
-  // Time-based greeting
-  const greeting = useMemo(() => {
-    const hour = new Date().getHours();
-    if (hour < 12) return 'Good Morning, Admin!';
-    if (hour < 17) return 'Good Afternoon, Admin!';
-    return 'Good Evening, Admin!';
+  // Dynamic local-time greeting with automatic boundary updates
+  const [greeting, setGreeting] = useState(() => getGreetingByHour());
+
+  useEffect(() => {
+    let timeoutId;
+
+    const syncGreeting = () => {
+      const nextGreeting = getGreetingByHour(new Date());
+      setGreeting((prev) => (prev === nextGreeting ? prev : nextGreeting));
+    };
+
+    const scheduleNextUpdate = () => {
+      const waitMs = Math.min(getMsUntilNextGreetingChange(new Date()), 60000);
+      timeoutId = setTimeout(() => {
+        syncGreeting();
+        scheduleNextUpdate();
+      }, waitMs);
+    };
+
+    syncGreeting();
+    scheduleNextUpdate();
+
+    const handleVisibilityOrFocus = () => {
+      if (document.visibilityState === 'visible') {
+        syncGreeting();
+      }
+    };
+
+    window.addEventListener('focus', syncGreeting);
+    document.addEventListener('visibilitychange', handleVisibilityOrFocus);
+
+    return () => {
+      clearTimeout(timeoutId);
+      window.removeEventListener('focus', syncGreeting);
+      document.removeEventListener('visibilitychange', handleVisibilityOrFocus);
+    };
   }, []);
 
   // Verify administrator session
@@ -400,7 +478,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
   const maxOrd = Math.max(...salesChartData.map(d => d.orders_count), 40);
 
   return (
-    <div className="itmu-dashboard-layout">
+    <div className={`itmu-dashboard-layout ${sidebarCollapsed ? 'itmu-dashboard-layout--collapsed' : ''}`}>
       {/* Mobile Drawer Backdrop */}
       {mobileSidebarOpen && (
         <div 
@@ -412,7 +490,9 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
       {/* =========================================================================
           1. DARK GREEN SIDEBAR WITH OFFICIAL ITMU E-HAAT LOGO
          ========================================================================= */}
-      <aside className={`itmu-sidebar ${mobileSidebarOpen ? 'itmu-sidebar--open' : ''}`}>
+      <aside
+        className={`itmu-sidebar ${mobileSidebarOpen ? 'itmu-sidebar--open' : ''} ${sidebarCollapsed ? 'itmu-sidebar--collapsed' : ''}`}
+      >
         {/* Brand Header with Official Dual Logos: ITM University & ITMU E-Haat */}
         <div className="itmu-sidebar-brand">
           <div 
@@ -420,6 +500,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
             style={{ cursor: 'pointer' }}
             onClick={() => setActiveNav('dashboard')}
             title="ITM University & ITMU E-Haat"
+            aria-hidden={sidebarCollapsed}
           >
             <img 
               src="/images/itm_logo.png" 
@@ -433,6 +514,16 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
               className="itmu-sidebar-ehaat-logo"
             />
           </div>
+          <button
+            type="button"
+            className="itmu-sidebar-collapse-btn"
+            onClick={toggleSidebarCollapse}
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-expanded={!sidebarCollapsed}
+          >
+            <ChevronLeft size={18} className="itmu-collapse-arrow-icon" />
+          </button>
           <button 
             type="button" 
             className="itmu-sidebar-close-btn"
@@ -455,6 +546,8 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                     type="button"
                     className={`itmu-nav-btn ${isActive ? 'itmu-nav-btn--active' : ''}`}
                     onClick={() => handleNavClick(item.id)}
+                    title={sidebarCollapsed ? item.label : undefined}
+                    aria-label={item.label}
                   >
                     <Icon size={20} className="itmu-nav-icon" />
                     <span className="itmu-nav-text">{item.label}</span>
@@ -465,38 +558,17 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
           </ul>
         </nav>
 
-        {/* Sidebar Promo Card: "Greener Spaces Happier Lives" */}
-        <div className="itmu-sidebar-promo-card">
-          <div className="itmu-promo-header">
-            <h4>Greener<br />Spaces<br />Happier Lives</h4>
-            <div className="itmu-promo-leaf-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-                <path d="M12 2L14 8C16 7 19 8 20 10C21 12 20 15 19 17C17 20 13 21 10 21C7 21 4 19 3 16C2 13 4 9 7 7C8 4 10 2 12 2Z" fill="#146B3A" opacity="0.9" />
-              </svg>
-            </div>
-          </div>
-          <div className="itmu-promo-image-box">
-            <img 
-              src="/images/plants/peace_lily.png" 
-              alt="Houseplants" 
-              className="itmu-promo-plant-img"
-              onError={(e) => {
-                e.target.onerror = null;
-                e.target.src = '/images/plants/snake_plant.png';
-              }}
-            />
-          </div>
-        </div>
-
         {/* Sidebar Logout Button */}
         <div className="itmu-sidebar-footer">
           <button 
             type="button" 
             className="itmu-logout-btn"
             onClick={handleSignOut}
+            title={sidebarCollapsed ? 'Logout' : undefined}
+            aria-label="Logout"
           >
-            <LogOut size={18} />
-            <span>Logout</span>
+            <LogOut size={18} className="itmu-logout-icon" />
+            <span className="itmu-logout-text">Logout</span>
           </button>
         </div>
       </aside>
@@ -517,26 +589,8 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
               <Menu size={22} color="#172B24" />
             </button>
 
-            {/* Rounded Global Search Bar */}
-            <div className="itmu-search-bar">
-              <Search size={18} className="itmu-search-icon" />
-              <input
-                type="text"
-                placeholder="Search products, orders, customers..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="itmu-search-input"
-              />
-              {searchQuery && (
-                <button 
-                  type="button" 
-                  onClick={() => setSearchQuery('')}
-                  className="itmu-search-clear"
-                >
-                  <X size={14} />
-                </button>
-              )}
-            </div>
+            {/* Rounded Global Search Bar (Database-Connected) */}
+            <AdminGlobalSearch onNavigate={onNavigate} />
           </div>
 
           <div className="itmu-topbar-right">
@@ -651,60 +705,127 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
 
         {/* Dashboard Content Container */}
         <main className="itmu-content-canvas">
-          {/* Breadcrumb Navigation */}
-          <div className="itmu-breadcrumb-row">
-            <span className="itmu-bc-link">Home</span>
-            <span className="itmu-bc-slash">&gt;</span>
-            <span className="itmu-bc-active">Dashboard</span>
-          </div>
+          {/* Botanical Premium Welcome Hero Banner */}
+          <section className="itmu-header-banner itmu-botanical-banner" aria-label="Dashboard Welcome">
+            {/* Soft Organic Background Accents */}
+            <div className="itmu-banner-glow itmu-banner-glow--top" aria-hidden="true" />
+            <div className="itmu-banner-glow itmu-banner-glow--right" aria-hidden="true" />
 
-          {/* Heading Banner with "Good Morning, Admin!" + Calligraphy Art */}
-          <section className="itmu-header-banner">
+            {/* Left Section: Welcome Content */}
             <div className="itmu-banner-text-side">
+              {/* Breadcrumb Navigation */}
+              <nav className="itmu-breadcrumb-row" aria-label="Breadcrumb">
+                <button
+                  type="button"
+                  className="itmu-bc-link itmu-bc-btn"
+                  onClick={() => handleNavClick('dashboard')}
+                >
+                  Home
+                </button>
+                <span className="itmu-bc-slash">&gt;</span>
+                <span className="itmu-bc-active">Dashboard</span>
+              </nav>
+
+              {/* Welcome Pill Badge */}
+              <div className="itmu-welcome-badge">
+                <span aria-hidden="true">🌿</span>
+                <span>Welcome to ITM E-Haat</span>
+              </div>
+
+              {/* Dynamic Main Heading + Decorative Leaf */}
               <div className="itmu-banner-heading-wrap">
                 <h1 className="itmu-page-title">{greeting}</h1>
-                <span className="itmu-leaf-pill">
-                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none">
-                    <path d="M20.24 12.24C21.09 7.78 17.78 3.5 13.5 3.5C7.5 3.5 3.5 8.5 3.5 14.5C3.5 18 6.5 20.5 10 20.5C16 20.5 19.5 16.5 20.24 12.24Z" fill="#146B3A" />
-                    <path d="M3.5 20.5C6.5 17.5 10.5 13.5 14.5 12" stroke="#FFFFFF" strokeWidth="2" strokeLinecap="round" />
+                <span className="itmu-leaf-pill" aria-hidden="true">
+                  <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
+                    <path d="M20.24 12.24C21.09 7.78 17.78 3.5 13.5 3.5C7.5 3.5 3.5 8.5 3.5 14.5C3.5 18 6.5 20.5 10 20.5C16 20.5 19.5 16.5 20.24 12.24Z" fill="#047857" />
+                    <path d="M3.5 20.5C6.5 17.5 10.5 13.5 14.5 12" stroke="#ECFDF5" strokeWidth="2" strokeLinecap="round" />
                   </svg>
                 </span>
               </div>
+
+              {/* Subtitle */}
               <p className="itmu-page-subtitle">
-                Here's what's happening with your ITM E-Haat store today.
+                Here&apos;s what&apos;s happening with your ITM E-Haat store today.
               </p>
             </div>
 
-            {/* Right side banner: "Nurturing A Greener Tomorrow" with potted plants */}
+            {/* Thin Soft-Green Vertical Divider */}
+            <div className="itmu-banner-divider" aria-hidden="true" />
+
+            {/* Right Section: Botanical Visual & Slogan */}
             <div className="itmu-banner-art-side">
               <div className="itmu-art-slogan">
-                <svg className="itmu-slogan-leaf" width="28" height="28" viewBox="0 0 24 24" fill="none">
-                  <path d="M20.24 12.24C21.09 7.78 17.78 3.5 13.5 3.5C7.5 3.5 3.5 8.5 3.5 14.5C3.5 18 6.5 20.5 10 20.5C16 20.5 19.5 16.5 20.24 12.24Z" fill="#146B3A" />
-                  <path d="M3.5 20.5C6.5 17.5 10.5 13.5 14.5 12" stroke="#E8F5E9" strokeWidth="2.2" strokeLinecap="round" />
-                </svg>
                 <div className="itmu-slogan-text">
                   <span className="itmu-slogan-line1">Nurturing</span>
                   <span className="itmu-slogan-line2">A Greener Tomorrow</span>
+                  <svg
+                    className="itmu-slogan-underline"
+                    viewBox="0 0 180 12"
+                    fill="none"
+                    preserveAspectRatio="none"
+                    aria-hidden="true"
+                  >
+                    <path
+                      d="M3 9C48 2 126 1 177 8"
+                      stroke="url(#itmuSloganUnderline)"
+                      strokeWidth="2.6"
+                      strokeLinecap="round"
+                    />
+                    <defs>
+                      <linearGradient id="itmuSloganUnderline" x1="3" y1="6" x2="177" y2="6" gradientUnits="userSpaceOnUse">
+                        <stop offset="0%" stopColor="#047857" stopOpacity="0.35" />
+                        <stop offset="50%" stopColor="#047857" stopOpacity="0.95" />
+                        <stop offset="100%" stopColor="#064E3B" stopOpacity="0.45" />
+                      </linearGradient>
+                    </defs>
+                  </svg>
                 </div>
               </div>
-              <div className="itmu-art-plants-box">
-                <img 
-                  src="/images/plants/peace_lily.png" 
-                  alt="Peace Lily" 
-                  className="itmu-art-plant-img itmu-plant-lily" 
-                />
-                <img 
-                  src="/images/plants/monstera.png" 
-                  alt="Monstera Deliciosa" 
-                  className="itmu-art-plant-img itmu-plant-monstera" 
-                />
-                <img 
-                  src="/images/plants/snake_plant.png" 
-                  alt="Snake Plant" 
-                  className="itmu-art-plant-img itmu-plant-snake" 
-                />
+
+              <div className="itmu-botanical-stage">
+                <div className="itmu-plant-halo" aria-hidden="true" />
+                {/* Subtle Botanical Leaf Accents */}
+                <svg className="itmu-float-leaf itmu-float-leaf--tl" width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M19 4C12 4 6 8.5 5 16C11.5 16 18 11.5 19 4Z" fill="#047857" fillOpacity="0.28" />
+                  <path d="M5 18C9 14 13 10.5 17 7" stroke="#064E3B" strokeOpacity="0.4" strokeWidth="1.4" strokeLinecap="round" />
+                </svg>
+                <svg className="itmu-float-leaf itmu-float-leaf--br" width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <path d="M19 4C12 4 6 8.5 5 16C11.5 16 18 11.5 19 4Z" fill="#064E3B" fillOpacity="0.24" />
+                  <path d="M5 18C9 14 13 10.5 17 7" stroke="#047857" strokeOpacity="0.38" strokeWidth="1.4" strokeLinecap="round" />
+                </svg>
+
+                <div className="itmu-plant-frame">
+                  <img
+                    src="/images/categories/indoor_plants.jpg"
+                    alt="Lush Potted Indoor Monstera"
+                    className="itmu-botanical-plant-img"
+                    onError={(e) => {
+                      e.currentTarget.onerror = null;
+                      e.currentTarget.src = '/images/plants/monstera.png';
+                    }}
+                  />
+                </div>
               </div>
             </div>
+
+            {/* Subtle Curved Emerald-Green Wave Along Bottom Edge */}
+            <svg
+              className="itmu-banner-wave"
+              viewBox="0 0 1200 36"
+              preserveAspectRatio="none"
+              aria-hidden="true"
+            >
+              <path
+                d="M0 24 C 240 4, 480 34, 760 16 C 950 4, 1090 22, 1200 12 L 1200 36 L 0 36 Z"
+                fill="#047857"
+                fillOpacity="0.10"
+              />
+              <path
+                d="M0 28 C 300 12, 620 35, 920 18 C 1050 11, 1140 20, 1200 18 L 1200 36 L 0 36 Z"
+                fill="#064E3B"
+                fillOpacity="0.14"
+              />
+            </svg>
           </section>
 
           {/* =========================================================================
@@ -1081,9 +1202,9 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                 <div>
                   <div className="itmu-panel-title-row">
                     <span className="itmu-lightning-icon">⚡</span>
-                    <h3>Quick Actions</h3>
+                    <h3>Store Management</h3>
                   </div>
-                  <p className="itmu-panel-sub">Get started with common tasks</p>
+                  <p className="itmu-panel-sub">Manage your store with ease</p>
                 </div>
               </div>
 
@@ -1179,14 +1300,14 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                     <Box size={18} color="#146B3A" />
                     <h3>Inventory Health</h3>
                   </div>
-                  <p className="itmu-panel-sub">Real-time store inventory monitoring</p>
+                  <p className="itmu-panel-sub">Live Inventory Tracking</p>
                 </div>
                 <button 
                   type="button" 
                   className="itmu-view-all-link"
                   onClick={() => setActiveModal('inventory')}
                 >
-                  <span>Audit Stock</span>
+                  <span>Stock Overview</span>
                   <ChevronRight size={14} />
                 </button>
               </div>
@@ -1277,7 +1398,7 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
                     <ShoppingBag size={18} color="#146B3A" />
                     <h3>Top Rated Products</h3>
                   </div>
-                  <p className="itmu-panel-sub">Highest rated botanical catalog items</p>
+                  <p className="itmu-panel-sub">Highest Ratings from Customers</p>
                 </div>
                 <button 
                   type="button" 
@@ -1333,9 +1454,9 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
             {/* Left: Recent Orders Table */}
             <div className="itmu-panel itmu-table-panel">
               <div className="itmu-panel-header">
-                <div>
+                <div className="itmu-panel-header-left">
                   <div className="itmu-panel-title-row">
-                    <ShoppingCart size={18} color="#064E35" />
+                    <ShoppingCart size={18} color="#064E35" className="itmu-panel-title-icon" />
                     <h3>Recent Orders</h3>
                   </div>
                   <p className="itmu-panel-sub">Live customer transactions</p>
@@ -1413,12 +1534,12 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
             {/* Right: Low Stock Alerts Table */}
             <div className="itmu-panel itmu-table-panel">
               <div className="itmu-panel-header">
-                <div>
+                <div className="itmu-panel-header-left">
                   <div className="itmu-panel-title-row">
-                    <AlertTriangle size={18} color="#DC2626" />
+                    <AlertTriangle size={18} color="#DC2626" className="itmu-panel-title-icon" />
                     <h3>Top Low Stock Products</h3>
                   </div>
-                  <p className="itmu-panel-sub">Products requiring restock attention</p>
+                  <p className="itmu-panel-sub">Restock Required</p>
                 </div>
                 <button 
                   type="button" 

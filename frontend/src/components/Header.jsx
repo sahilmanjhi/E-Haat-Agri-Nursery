@@ -1,6 +1,6 @@
 import React, { useState, useRef, useEffect } from 'react';
 import {
-  Search, Heart, ShoppingBag, MapPin, Sparkles,
+  Search, ShoppingBag, MapPin, Sparkles,
   ChevronDown, ChevronRight, X, User, LogOut, Package
 } from 'lucide-react';
 import AnnouncementBar from './AnnouncementBar';
@@ -146,9 +146,7 @@ export default function Header({
   activeCategory,
   setActiveCategory,
   cartCount,
-  wishlistCount,
   onOpenCart,
-  onOpenWishlist,
   onOpenQuiz,
   onSelectProduct,
   user,
@@ -432,38 +430,16 @@ export default function Header({
                 )}
               </div>
 
-              {/* Header Right Controls: Pincode & Actions */}
+              {/* Header Right Controls: Plant Finder on left, Profile & Cart on right */}
               <div className="header-mid-controls">
-                {/* Pincode Selector */}
-                <button className="pincode-btn" onClick={() => setShowPincodeModal(true)}>
-                  <MapPin size={14} style={{ color: '#00B566', flexShrink: 0 }} />
-                  <div>
-                    <div style={{ fontSize: '0.6rem', color: '#64748B', lineHeight: '1' }}>Deliver to</div>
-                    <div style={{ fontSize: '0.78rem', fontWeight: '700', whiteSpace: 'nowrap' }}>
-                      {pincode} <span className="pincode-express-tag">- Express</span>
-                    </div>
-                  </div>
-                  <ChevronDown size={12} style={{ flexShrink: 0 }} />
+                {/* Plant Finder Section (Left) */}
+                <button className="quiz-pill-btn" onClick={onOpenQuiz} title="Plant Finder Assistant">
+                  <Sparkles size={15} style={{ flexShrink: 0 }} />
+                  <span className="quiz-btn-text">Plant Finder</span>
                 </button>
 
-                {/* Actions: Quiz, Orders, Login/Account, Wishlist, Cart */}
+                {/* Right Actions: Profile / Account & Cart */}
                 <div className="header-actions">
-                  <button className="quiz-pill-btn" onClick={onOpenQuiz}>
-                    <Sparkles size={14} style={{ flexShrink: 0 }} />
-                    <span className="quiz-btn-text">Plant Finder</span>
-                  </button>
-
-                  {/* Orders Button */}
-                  <button 
-                    className="action-icon-btn header-orders-btn" 
-                    onClick={onOpenOrders} 
-                    title="My Orders & Tracking"
-                    id="header-orders-action-btn"
-                  >
-                    <Package size={18} style={{ flexShrink: 0 }} />
-                    <span>Orders</span>
-                  </button>
-
                   {/* Login / Account Button with Minimal Dropdown Menu */}
                   {user ? (
                     <div className="header-user-menu" ref={userMenuRef}>
@@ -569,15 +545,9 @@ export default function Header({
                     </button>
                   )}
 
-                  <button className="action-icon-btn" onClick={onOpenWishlist} title="Wishlist">
-                    <Heart size={18} style={{ flexShrink: 0 }} />
-                    <span>Wishlist</span>
-                    {wishlistCount > 0 && <span className="badge-count">{wishlistCount}</span>}
-                  </button>
-
-                  <button className="action-icon-btn" onClick={onOpenCart} title="Cart">
+                  <button className="action-icon-btn header-cart-btn" onClick={onOpenCart} title="Cart">
                     <ShoppingBag size={18} style={{ flexShrink: 0 }} />
-                    <span>Cart</span>
+                    <span className="cart-btn-label">Cart</span>
                     {cartCount > 0 && <span className="badge-count">{cartCount}</span>}
                   </button>
                 </div>

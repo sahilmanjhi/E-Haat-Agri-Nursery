@@ -151,6 +151,20 @@ export default function AdminOrders({ onLogout, onNavigate }) {
     loadOrders();
   }, [selectedStatus, sortBy]);
 
+  // Open specific order detail drawer if navigated from global search (?order=...)
+  useEffect(() => {
+    const orderParam = new URLSearchParams(window.location.search).get('order');
+    if (orderParam) {
+      handleViewOrder({
+        id: orderParam,
+        order_id: orderParam,
+        status: 'pending',
+        status_display: 'Loading...',
+        items: []
+      });
+    }
+  }, []);
+
   // Handle Search submit
   const handleSearchSubmit = (e) => {
     e.preventDefault();

@@ -6,8 +6,6 @@ export default function ProductCollections({
   products,
   onQuickView,
   onAddToCart,
-  wishlistItems,
-  onToggleWishlist,
   onViewAll,
   user,
   onOpenAuth
@@ -116,8 +114,6 @@ export default function ProductCollections({
               product={product}
               onQuickView={onQuickView}
               onAddToCart={onAddToCart}
-              isWishlisted={wishlistItems.some(i => i.id === product.id)}
-              onToggleWishlist={onToggleWishlist}
               user={user}
               onOpenAuth={onOpenAuth}
             />

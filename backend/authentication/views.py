@@ -715,6 +715,7 @@ def product_list(request):
     if search:
         products = products.filter(
             Q(name__icontains=search) |
+            Q(category__name__icontains=search) |
             Q(botanical_name__icontains=search) |
             Q(description__icontains=search)
         )
@@ -1920,12 +1921,17 @@ def admin_orders_list(request):
     search_query = request.GET.get('search', '').strip()
     if search_query:
         from django.db.models import Q
+        norm_status_q = search_query.replace('_', ' ')
         qs = qs.filter(
             Q(order_number__icontains=search_query) |
+            Q(status__icontains=search_query) |
+            Q(status__icontains=norm_status_q) |
             Q(shipping_address__icontains=search_query) |
             Q(customer__username__icontains=search_query) |
             Q(customer__first_name__icontains=search_query) |
-            Q(customer__email__icontains=search_query)
+            Q(customer__last_name__icontains=search_query) |
+            Q(customer__email__icontains=search_query) |
+            Q(customer__profile__phone_number__icontains=search_query)
         )
 
     # Sort
@@ -3313,6 +3319,183 @@ def admin_dashboard_stats(request):
             'message': 'Sales and order activity available.' if total_orders > 0 else 'No customer orders recorded yet.'
         }
     })
+
+
+@require_http_methods(["GET"])
+def admin_global_search(request):
+    """
+    Global admin search across Products, Orders, and Customers in the database.
+    Admin authorization required.
+    Query params:
+      - q (or search): partial case-insensitive search string
+      - limit: max results per category (default 5, max 10)
+    """
+    user = _get_authenticated_user(request)
+    if not user or not user.is_authenticated:
+        return JsonResponse({
+            'status': 'error',
+            'code': 'UNAUTHENTICATED',
+            'message': 'Authentication required. Please sign in as an administrator.'
+        }, status=401)
+
+    if not _is_admin_user(user):
+        return JsonResponse({
+            'status': 'error',
+            'code': 'ACCESS_DENIED',
+            'message': 'Admin privileges required to perform global search.'
+        }, status=403)
+
+    q = (request.GET.get('q') or request.GET.get('search') or '').strip()
+    try:
+        limit = min(max(int(request.GET.get('limit', 5)), 1), 10)
+    except (TypeError, ValueError):
+        limit = 5
+
+    if not q:
+        return JsonResponse({
+            'status': 'success',
+            'query': '',
+            'total': 0,
+            'products': [],
+            'orders': [],
+            'customers': []
+        })
+
+    norm_q = q.replace('_', ' ')
+
+    # 1. Products (name, category, description, botanical_name)
+    product_qs = (
+        Product.objects
+        .select_related('category')
+        .prefetch_related('stocks')
+        .filter(
+            Q(name__icontains=q) |
+            Q(category__name__icontains=q) |
+            Q(description__icontains=q) |
+            Q(botanical_name__icontains=q)
+        )
+        .distinct()
+        .order_by('name')[:limit]
+    )
+
+    products_data = []
+    for p in product_qs:
+        p_dict = p.to_dict()
+        products_data.append({
+            'id': p_dict.get('id'),
+            'rawId': p_dict.get('rawId'),
+            'type': 'product',
+            'name': p_dict.get('name'),
+            'category': p_dict.get('category'),
+            'description': (p_dict.get('description') or '')[:100],
+            'price': p_dict.get('price'),
+            'stockStatus': p_dict.get('stockStatus'),
+            'stockQuantity': p_dict.get('stockQuantity'),
+            'image': p_dict.get('image'),
+        })
+
+    # 2. Orders (order ID/number, customer details, order status)
+    order_q = (
+        Q(order_number__icontains=q) |
+        Q(status__icontains=q) |
+        Q(status__icontains=norm_q) |
+        Q(shipping_address__icontains=q) |
+        Q(address__icontains=q) |
+        Q(city__icontains=q) |
+        Q(customer__username__icontains=q) |
+        Q(customer__first_name__icontains=q) |
+        Q(customer__last_name__icontains=q) |
+        Q(customer__email__icontains=q) |
+        Q(customer__profile__phone_number__icontains=q)
+    )
+    if q.isdigit():
+        order_q |= Q(pk=int(q))
+    if ' ' in q:
+        parts = [part for part in q.split() if part]
+        if len(parts) >= 2:
+            order_q |= (Q(customer__first_name__icontains=parts[0]) & Q(customer__last_name__icontains=parts[-1]))
+
+    order_qs = (
+        Order.objects
+        .select_related('customer', 'customer__profile')
+        .filter(order_q)
+        .distinct()
+        .order_by('-created_at')[:limit]
+    )
+
+    orders_data = []
+    for o in order_qs:
+        o_dict = o.to_dict()
+        orders_data.append({
+            'id': o_dict.get('id'),
+            'rawId': o_dict.get('rawId'),
+            'order_id': o_dict.get('order_id'),
+            'order_number': o_dict.get('order_number'),
+            'type': 'order',
+            'customer_name': o_dict.get('customer_name'),
+            'customer_email': o_dict.get('customer_email'),
+            'customer_phone': o_dict.get('customer_phone'),
+            'status': o_dict.get('status'),
+            'status_display': o_dict.get('status_display'),
+            'total_amount': o_dict.get('total_amount'),
+            'formatted_date': o_dict.get('formatted_date'),
+        })
+
+    # 3. Customers (name, email, phone number)
+    cust_q = (
+        Q(username__icontains=q) |
+        Q(first_name__icontains=q) |
+        Q(last_name__icontains=q) |
+        Q(email__icontains=q) |
+        Q(profile__phone_number__icontains=q)
+    )
+    if q.isdigit():
+        cust_q |= Q(pk=int(q))
+    if ' ' in q:
+        parts = [part for part in q.split() if part]
+        if len(parts) >= 2:
+            cust_q |= (Q(first_name__icontains=parts[0]) & Q(last_name__icontains=parts[-1]))
+
+    cust_qs = (
+        User.objects
+        .filter(is_staff=False, is_superuser=False)
+        .select_related('profile', 'profile__role')
+        .filter(cust_q)
+        .distinct()
+        .order_by('-date_joined')[:limit]
+    )
+
+    customers_data = []
+    for u in cust_qs:
+        phone = u.profile.phone_number if (hasattr(u, 'profile') and u.profile) else ''
+        role_name = u.profile.role.name if (hasattr(u, 'profile') and u.profile and u.profile.role) else 'Customer'
+        full_name = f"{u.first_name} {u.last_name}".strip() or u.username
+        if full_name == 'Green Friend' and phone:
+            display_name = f"Member ({phone[-4:]})"
+        else:
+            display_name = full_name
+        customers_data.append({
+            'id': u.id,
+            'type': 'customer',
+            'username': u.username,
+            'name': display_name,
+            'email': u.email or '',
+            'phone': phone or '',
+            'role': role_name,
+            'is_active': u.is_active,
+        })
+
+    total_count = len(products_data) + len(orders_data) + len(customers_data)
+
+    return JsonResponse({
+        'status': 'success',
+        'query': q,
+        'total': total_count,
+        'products': products_data,
+        'orders': orders_data,
+        'customers': customers_data,
+    })
+
 
 
 

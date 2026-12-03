@@ -7,7 +7,6 @@ import ProductQuickViewModal from './components/ProductQuickViewModal';
 import CartDrawer from './components/CartDrawer';
 import CheckoutModal from './components/CheckoutModal';
 import PlantQuizModal from './components/PlantQuizModal';
-import WishlistDrawer from './components/WishlistDrawer';
 import AuthModal from './components/AuthModal';
 import OrdersModal from './components/OrdersModal';
 import WhyChooseUs from './components/WhyChooseUs';
@@ -51,11 +50,9 @@ export default function App() {
   const [selectedRoom, setSelectedRoom] = useState('all');
 
   const [cartItems, setCartItems] = useState([]);
-  const [wishlistItems, setWishlistItems] = useState([]);
 
   const [quickViewProduct, setQuickViewProduct] = useState(null);
   const [isCartOpen, setIsCartOpen] = useState(false);
-  const [isWishlistOpen, setIsWishlistOpen] = useState(false);
   const [isQuizOpen, setIsQuizOpen] = useState(false);
   const [isCheckoutOpen, setIsCheckoutOpen] = useState(false);
   const [checkoutSummary, setCheckoutSummary] = useState(null);
@@ -323,16 +320,6 @@ export default function App() {
     }
   };
 
-  // Wishlist toggle
-  const handleToggleWishlist = (product) => {
-    const exists = wishlistItems.some(i => i.id === product.id);
-    if (exists) {
-      setWishlistItems(wishlistItems.filter(i => i.id !== product.id));
-    } else {
-      setWishlistItems([...wishlistItems, product]);
-    }
-  };
-
   // Helper for human readable category section titles
   const getCategoryTitle = (catKey) => {
     if (!catKey || catKey === 'all') return 'All Bestselling Collection';
@@ -549,9 +536,7 @@ export default function App() {
         activeCategory={isCollectionRoute ? collectionSlug : activeCategory}
         setActiveCategory={(cat) => navigate('/collections/' + categoryToSlug(cat))}
         cartCount={cartItems.reduce((acc, i) => acc + i.quantity, 0)}
-        wishlistCount={wishlistItems.length}
         onOpenCart={handleOpenCart}
-        onOpenWishlist={() => setIsWishlistOpen(true)}
         onOpenQuiz={() => setIsQuizOpen(true)}
         onSelectProduct={(p) => setQuickViewProduct(p)}
         user={currentUser}
@@ -572,8 +557,6 @@ export default function App() {
           onNavigate={navigate}
           onQuickView={(p) => setQuickViewProduct(p)}
           onAddToCart={handleAddToCart}
-          wishlistItems={wishlistItems}
-          onToggleWishlist={handleToggleWishlist}
           user={currentUser}
           onOpenAuth={() => setIsAuthOpen(true)}
         />
@@ -593,8 +576,6 @@ export default function App() {
         products={products}
         onQuickView={(p) => setQuickViewProduct(p)}
         onAddToCart={handleAddToCart}
-        wishlistItems={wishlistItems}
-        onToggleWishlist={handleToggleWishlist}
         onViewAll={(cat) => navigate('/collections/' + categoryToSlug(cat))}
         user={currentUser}
         onOpenAuth={() => setIsAuthOpen(true)}
@@ -694,8 +675,6 @@ export default function App() {
                   product={product}
                   onQuickView={(p) => setQuickViewProduct(p)}
                   onAddToCart={(p, pot) => handleAddToCart(p, pot)}
-                  isWishlisted={wishlistItems.some(i => i.id === product.id)}
-                  onToggleWishlist={(p) => handleToggleWishlist(p)}
                   user={currentUser}
                   onOpenAuth={() => setIsAuthOpen(true)}
                 />
@@ -742,8 +721,6 @@ export default function App() {
           product={quickViewProduct}
           onClose={() => setQuickViewProduct(null)}
           onAddToCart={handleAddToCart}
-          isWishlisted={wishlistItems.some(i => i.id === quickViewProduct.id)}
-          onToggleWishlist={handleToggleWishlist}
           user={currentUser}
           onOpenAuth={() => setIsAuthOpen(true)}
         />
@@ -765,16 +742,6 @@ export default function App() {
             setIsCheckoutOpen(true);
           }
         }}
-      />
-
-      <WishlistDrawer
-        isOpen={isWishlistOpen}
-        onClose={() => setIsWishlistOpen(false)}
-        wishlistItems={wishlistItems}
-        onRemoveWishlist={(item) => setWishlistItems(wishlistItems.filter(i => i.id !== item.id))}
-        onMoveToCart={(item) => handleAddToCart(item)}
-        user={currentUser}
-        onOpenAuth={() => setIsAuthOpen(true)}
       />
 
       <PlantQuizModal

@@ -146,6 +146,22 @@ export default function AdminCustomers({ onLogout, onNavigate }) {
     loadCustomers();
   }, [selectedStatus, sortBy]);
 
+  // Open specific customer drawer if navigated from global search (?customer=...)
+  useEffect(() => {
+    const customerParam = new URLSearchParams(window.location.search).get('customer');
+    if (customerParam) {
+      handleViewCustomer({
+        id: Number(customerParam),
+        name: 'Loading...',
+        username: 'customer',
+        email: '—',
+        phone: '—',
+        is_active: true,
+        orders: []
+      });
+    }
+  }, []);
+
   // Handle Search submit
   const handleSearchSubmit = (e) => {
     e.preventDefault();

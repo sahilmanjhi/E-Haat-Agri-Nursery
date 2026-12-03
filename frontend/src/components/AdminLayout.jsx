@@ -12,6 +12,7 @@ import {
   Bell,
   Search,
   ChevronDown,
+  ChevronLeft,
   X,
   Menu,
   Lock,
@@ -35,7 +36,24 @@ export default function AdminLayout({
   const [accessDenied, setAccessDenied] = useState(false);
   const [accessMessage, setAccessMessage] = useState('');
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try {
+      return localStorage.getItem('itmu_admin_sidebar_collapsed') === 'true';
+    } catch {
+      return false;
+    }
+  });
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+
+  const toggleSidebarCollapse = () => {
+    setSidebarCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem('itmu_admin_sidebar_collapsed', String(next));
+      } catch {}
+      return next;
+    });
+  };
   const [profileDropdownOpen, setProfileDropdownOpen] = useState(false);
 
   // Verify administrator session if not already provided
@@ -150,7 +168,7 @@ export default function AdminLayout({
   }
 
   return (
-    <div className="itmu-dashboard-layout">
+    <div className={`itmu-dashboard-layout ${sidebarCollapsed ? 'itmu-dashboard-layout--collapsed' : ''}`}>
       {/* Mobile Backdrop */}
       {mobileSidebarOpen && (
         <div 
@@ -160,13 +178,16 @@ export default function AdminLayout({
       )}
 
       {/* ================= Sidebar ================= */}
-      <aside className={`itmu-sidebar ${mobileSidebarOpen ? 'itmu-sidebar--open' : ''}`}>
+      <aside
+        className={`itmu-sidebar ${mobileSidebarOpen ? 'itmu-sidebar--open' : ''} ${sidebarCollapsed ? 'itmu-sidebar--collapsed' : ''}`}
+      >
         <div className="itmu-sidebar-brand">
           <div 
             className="itmu-official-logo-card"
             style={{ cursor: 'pointer' }}
             onClick={() => handleNavClick(navItems[0])}
             title="ITM University & ITMU E-Haat"
+            aria-hidden={sidebarCollapsed}
           >
             <img 
               src="/images/itm_logo.png" 
@@ -180,6 +201,16 @@ export default function AdminLayout({
               className="itmu-sidebar-ehaat-logo"
             />
           </div>
+          <button
+            type="button"
+            className="itmu-sidebar-collapse-btn"
+            onClick={toggleSidebarCollapse}
+            title={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-label={sidebarCollapsed ? 'Expand sidebar' : 'Collapse sidebar'}
+            aria-expanded={!sidebarCollapsed}
+          >
+            <ChevronLeft size={18} className="itmu-collapse-arrow-icon" />
+          </button>
           <button 
             type="button" 
             className="itmu-sidebar-close-btn"
@@ -202,6 +233,8 @@ export default function AdminLayout({
                     type="button"
                     className={`itmu-nav-btn ${isActive ? 'itmu-nav-btn--active' : ''}`}
                     onClick={() => handleNavClick(item)}
+                    title={sidebarCollapsed ? item.label : undefined}
+                    aria-label={item.label}
                   >
                     <Icon size={20} className="itmu-nav-icon" />
                     <span className="itmu-nav-text">{item.label}</span>
@@ -212,38 +245,17 @@ export default function AdminLayout({
           </ul>
         </nav>
 
-        {/* Sidebar Promo Card */}
-        <div className="itmu-sidebar-promo-card">
-          <div className="itmu-promo-header">
-            <h4>Greener<br />Spaces<br />Happier Lives</h4>
-            <div className="itmu-promo-leaf-icon">
-              <svg width="22" height="22" viewBox="0 0 24 24" fill="none">
-                <path d="M12 2L14 8C16 7 19 8 20 10C21 12 20 15 19 17C17 20 13 21 10 21C7 21 4 19 3 16C2 13 4 9 7 7C8 4 10 2 12 2Z" fill="#146B3A" opacity="0.9" />
-              </svg>
-            </div>
-          </div>
-          <div className="itmu-promo-image-box">
-            <img 
-              src="/images/plants/peace_lily.png" 
-              alt="Houseplants" 
-              className="itmu-promo-plant-img"
-              onError={(e) => {
-                e.target.onerror = null;
-                e.target.src = '/images/plants/snake_plant.png';
-              }}
-            />
-          </div>
-        </div>
-
         {/* Logout button */}
         <div className="itmu-sidebar-footer">
           <button 
             type="button" 
             className="itmu-logout-btn"
             onClick={handleSignOut}
+            title={sidebarCollapsed ? 'Logout' : undefined}
+            aria-label="Logout"
           >
-            <LogOut size={18} />
-            <span>Logout</span>
+            <LogOut size={18} className="itmu-logout-icon" />
+            <span className="itmu-logout-text">Logout</span>
           </button>
         </div>
       </aside>

@@ -22,8 +22,6 @@ export default function CollectionPage({
   onNavigate,
   onQuickView,
   onAddToCart,
-  wishlistItems = [],
-  onToggleWishlist,
   user,
   onOpenAuth
 }) {
@@ -243,8 +241,6 @@ export default function CollectionPage({
                   product={product}
                   onQuickView={onQuickView}
                   onAddToCart={onAddToCart}
-                  isWishlisted={wishlistItems.some(i => i.id === product.id)}
-                  onToggleWishlist={onToggleWishlist}
                   user={user}
                   onOpenAuth={onOpenAuth}
                 />
