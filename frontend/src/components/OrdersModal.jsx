@@ -16,15 +16,46 @@ import {
   CreditCard,
   ChevronDown,
   ChevronUp,
-  FileText
+  FileText,
+  Ban,
+  AlertTriangle
 } from 'lucide-react';
-import { fetchUserOrders } from '../services/api';
+import { fetchUserOrders, cancelCustomerOrder } from '../services/api';
+
+const CANCELLATION_REASONS = [
+  'Ordered by mistake',
+  'Ordered the wrong product',
+  'Order taking too long',
+  'Other'
+];
+
+function isOrderCancellable(statusStr = '') {
+  const s = String(statusStr || '').trim().toLowerCase().replace(/[-_]+/g, ' ');
+  return [
+    'pending',
+    'order placed',
+    'confirmed',
+    'preparing',
+    'processing',
+    'ready for pickup',
+    'shipped',
+    'dispatched'
+  ].includes(s);
+}
 
 export default function OrdersModal({ isOpen, onClose, user, onOpenAuth }) {
   const [orders, setOrders] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [expandedOrderId, setExpandedOrderId] = useState(null); // Track which order has "View Details" open
+  const [orderFeedback, setOrderFeedback] = useState(null);
+
+  // Customer cancellation modal state
+  const [cancelTargetOrder, setCancelTargetOrder] = useState(null);
+  const [selectedReason, setSelectedReason] = useState('');
+  const [otherReasonText, setOtherReasonText] = useState('');
+  const [cancelError, setCancelError] = useState('');
+  const [cancellingOrder, setCancellingOrder] = useState(false);
 
   // Status badge styling and milestone progression helper
   const getStatusStyles = (statusStr = '') => {
@@ -84,6 +115,7 @@ export default function OrdersModal({ isOpen, onClose, user, onOpenAuth }) {
             rawId: ord.id,
             date: ord.formatted_date || ord.created_at || 'Recent Order',
             status: ord.status_display || ord.status || 'Pending',
+            statusRaw: ord.status || 'pending',
             statusStyles: stStyles,
             expectedDelivery: ord.estimated_delivery || ord.expected_delivery || 'Within 2-3 Business Days',
             subtotal: Number(ord.subtotal || ord.total_amount || 0),
@@ -93,6 +125,10 @@ export default function OrdersModal({ isOpen, onClose, user, onOpenAuth }) {
             deliveryAddress: ord.delivery_address || ord.shipping_address || 'Delivery Address on File',
             paymentMethod: ord.payment_method || 'Online Payment (UPI/Card)',
             paymentStatus: ord.payment_status || 'Paid',
+            refundStatus: ord.refund_status || 'Not Applicable',
+            cancellationReason: ord.cancellation_reason || '',
+            cancelledAt: ord.cancelled_at || '',
+            cancelledBy: ord.cancelled_by || '',
             items: items
           };
         });
@@ -133,6 +169,82 @@ export default function OrdersModal({ isOpen, onClose, user, onOpenAuth }) {
 
   const toggleOrderDetails = (orderId) => {
     setExpandedOrderId(prev => prev === orderId ? null : orderId);
+  };
+
+  const openCancelDialog = (order) => {
+    setCancelTargetOrder(order);
+    setSelectedReason('');
+    setOtherReasonText('');
+    setCancelError('');
+  };
+
+  const closeCancelDialog = () => {
+    if (cancellingOrder) return;
+    setCancelTargetOrder(null);
+    setSelectedReason('');
+    setOtherReasonText('');
+    setCancelError('');
+  };
+
+  const handleConfirmCancelOrder = async (e) => {
+    e.preventDefault();
+    if (!cancelTargetOrder || cancellingOrder) return;
+
+    if (!selectedReason) {
+      setCancelError('Please select a cancellation reason before proceeding.');
+      return;
+    }
+
+    const finalReason =
+      selectedReason === 'Other' ? otherReasonText.trim() : selectedReason;
+
+    if (!finalReason) {
+      setCancelError('Please provide details for your cancellation reason.');
+      return;
+    }
+
+    setCancelError('');
+    setCancellingOrder(true);
+
+    try {
+      const res = await cancelCustomerOrder(cancelTargetOrder.id, {
+        reason: finalReason,
+        phone: user?.phone_number || '',
+        email: user?.email || ''
+      });
+
+      if (res && res.status === 'success') {
+        const updatedOrd = res.order || {};
+        setOrders((prev) =>
+          prev.map((o) =>
+            o.id === cancelTargetOrder.id
+              ? {
+                  ...o,
+                  status: updatedOrd.status_display || 'Cancelled',
+                  statusRaw: 'cancelled',
+                  statusStyles: getStatusStyles('Cancelled'),
+                  cancellationReason: updatedOrd.cancellation_reason || finalReason,
+                  cancelledAt: updatedOrd.cancelled_at || 'Just now',
+                  cancelledBy: updatedOrd.cancelled_by || 'Customer',
+                  refundStatus: updatedOrd.refund_status || 'Pending'
+                }
+              : o
+          )
+        );
+        setOrderFeedback({
+          type: 'success',
+          message: `Order #${cancelTargetOrder.id} has been cancelled successfully.`
+        });
+        setCancelTargetOrder(null);
+        setSelectedReason('');
+        setOtherReasonText('');
+        loadOrders(true);
+      } else {
+        setCancelError(res?.message || 'Unable to cancel this order.');
+      }
+    } finally {
+      setCancellingOrder(false);
+    }
   };
 
   // If not logged in, enforce authentication barrier
@@ -210,6 +322,16 @@ export default function OrdersModal({ isOpen, onClose, user, onOpenAuth }) {
 
         {/* Orders List Body */}
         <div className="orders-modal-body">
+          {orderFeedback && (
+            <div className={`orders-cancel-feedback ${orderFeedback.type === 'error' ? 'is-error' : 'is-success'}`}>
+              <CheckCircle2 size={16} />
+              <span>{orderFeedback.message}</span>
+              <button type="button" onClick={() => setOrderFeedback(null)} aria-label="Dismiss">
+                <X size={14} />
+              </button>
+            </div>
+          )}
+
           {loading ? (
             <div style={{ textAlign: 'center', padding: '50px 0', color: '#64748B' }}>
               <RefreshCw size={32} className="itmu-spin" style={{ margin: '0 auto 12px auto', color: '#0A4C36' }} />
@@ -360,18 +482,46 @@ export default function OrdersModal({ isOpen, onClose, user, onOpenAuth }) {
                         </div>
                       </div>
 
-                      {/* View Details Action Button */}
-                      <button
-                        type="button"
-                        className={`order-view-details-btn ${isExpanded ? 'active' : ''}`}
-                        onClick={() => toggleOrderDetails(order.id)}
-                        aria-expanded={isExpanded}
-                      >
-                        <Eye size={15} />
-                        <span>{isExpanded ? 'Hide Details' : 'View Details'}</span>
-                        {isExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
-                      </button>
+                      <div className="order-card-actions-group">
+                        {isOrderCancellable(order.statusRaw || order.status) && (
+                          <button
+                            type="button"
+                            className="order-cancel-btn"
+                            onClick={() => openCancelDialog(order)}
+                          >
+                            <Ban size={14} />
+                            <span>Cancel Order</span>
+                          </button>
+                        )}
+
+                        {/* View Details Action Button */}
+                        <button
+                          type="button"
+                          className={`order-view-details-btn ${isExpanded ? 'active' : ''}`}
+                          onClick={() => toggleOrderDetails(order.id)}
+                          aria-expanded={isExpanded}
+                        >
+                          <Eye size={15} />
+                          <span>{isExpanded ? 'Hide Details' : 'View Details'}</span>
+                          {isExpanded ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
+                        </button>
+                      </div>
                     </div>
+
+                    {order.statusStyles.label === 'Cancelled' && (order.cancellationReason || order.cancelledAt) && (
+                      <div className="order-cancelled-summary-box">
+                        <div className="order-cancelled-summary-head">
+                          <AlertCircle size={15} />
+                          <strong>Order Cancelled</strong>
+                          {order.cancelledAt && <span>• {order.cancelledAt}</span>}
+                        </div>
+                        {order.cancellationReason && (
+                          <div className="order-cancelled-summary-reason">
+                            Reason: {order.cancellationReason}
+                          </div>
+                        )}
+                      </div>
+                    )}
 
                     {/* ================= EXPANDED DETAILED ORDER BREAKDOWN ================= */}
                     {isExpanded && (
@@ -463,6 +613,22 @@ export default function OrdersModal({ isOpen, onClose, user, onOpenAuth }) {
                             </div>
                           </div>
                         </div>
+
+                        {isOrderCancellable(order.statusRaw || order.status) && (
+                          <div className="expanded-cancel-footer">
+                            <span className="expanded-cancel-hint">
+                              This order is eligible for cancellation until delivery begins.
+                            </span>
+                            <button
+                              type="button"
+                              className="order-cancel-btn"
+                              onClick={() => openCancelDialog(order)}
+                            >
+                              <Ban size={14} />
+                              <span>Cancel Order</span>
+                            </button>
+                          </div>
+                        )}
                       </div>
                     )}
 
@@ -472,6 +638,108 @@ export default function OrdersModal({ isOpen, onClose, user, onOpenAuth }) {
             </div>
           )}
         </div>
+
+        {/* Customer Order Cancellation Confirmation Modal */}
+        {cancelTargetOrder && (
+          <div className="orders-cancel-confirm-overlay" onClick={closeCancelDialog}>
+            <form
+              className="orders-cancel-confirm-card"
+              onClick={(e) => e.stopPropagation()}
+              onSubmit={handleConfirmCancelOrder}
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="cancel-order-modal-title"
+            >
+              <div className="orders-cancel-confirm-head">
+                <span className="orders-cancel-warn-icon">
+                  <AlertTriangle size={20} />
+                </span>
+                <div>
+                  <h3 id="cancel-order-modal-title">Cancel Order #{cancelTargetOrder.id}?</h3>
+                  <p>
+                    Are you sure you want to cancel this order (₹{cancelTargetOrder.total})? Please select a reason below to continue.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  className="orders-cancel-close-x"
+                  onClick={closeCancelDialog}
+                  disabled={cancellingOrder}
+                  aria-label="Close confirmation dialog"
+                >
+                  <X size={18} />
+                </button>
+              </div>
+
+              <div className="orders-cancel-reasons-group">
+                <span className="orders-cancel-label">Cancellation Reason *</span>
+                <div className="orders-cancel-reason-list">
+                  {CANCELLATION_REASONS.map((reasonOpt) => (
+                    <label
+                      key={reasonOpt}
+                      className={`orders-cancel-reason-opt ${selectedReason === reasonOpt ? 'is-selected' : ''}`}
+                    >
+                      <input
+                        type="radio"
+                        name="customerCancelReason"
+                        value={reasonOpt}
+                        checked={selectedReason === reasonOpt}
+                        onChange={(e) => {
+                          setSelectedReason(e.target.value);
+                          setCancelError('');
+                        }}
+                      />
+                      <span>{reasonOpt}</span>
+                    </label>
+                  ))}
+                </div>
+
+                {selectedReason === 'Other' && (
+                  <div className="orders-cancel-other-box">
+                    <label htmlFor="customer-cancel-other-input">Please explain your reason *</label>
+                    <textarea
+                      id="customer-cancel-other-input"
+                      rows={3}
+                      value={otherReasonText}
+                      onChange={(e) => {
+                        setOtherReasonText(e.target.value);
+                        setCancelError('');
+                      }}
+                      placeholder="Write a brief explanation for cancelling your order..."
+                      required
+                    />
+                  </div>
+                )}
+
+                {cancelError && (
+                  <div className="orders-cancel-error-msg">
+                    <AlertCircle size={15} />
+                    <span>{cancelError}</span>
+                  </div>
+                )}
+              </div>
+
+              <div className="orders-cancel-confirm-actions">
+                <button
+                  type="button"
+                  className="orders-cancel-keep-btn"
+                  onClick={closeCancelDialog}
+                  disabled={cancellingOrder}
+                >
+                  Keep Order
+                </button>
+                <button
+                  type="submit"
+                  className="orders-cancel-submit-btn"
+                  disabled={cancellingOrder}
+                >
+                  <Ban size={15} />
+                  <span>{cancellingOrder ? 'Cancelling Order...' : 'Confirm Cancellation'}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -467,6 +467,8 @@ class Order(models.Model):
     cancelled_at = models.DateTimeField(blank=True, null=True)
     cancelled_by = models.CharField(max_length=100, blank=True, null=True)
     refund_status = models.CharField(max_length=40, default='Not Applicable')
+    payment_method = models.CharField(max_length=40, default='Online', db_index=True)
+    payment_status = models.CharField(max_length=30, default='Paid', db_index=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     objects = models.Manager()
@@ -610,10 +612,10 @@ class Order(models.Model):
             'city': ord_city,
             'state': ord_state,
             'pincode': ord_pin,
-            'payment_method': 'Online',
-            'paymentMethod': 'Online',
-            'payment_status': 'paid',
-            'paymentStatus': 'Paid',
+            'payment_method': getattr(self, 'payment_method', 'Online') or 'Online',
+            'paymentMethod': getattr(self, 'payment_method', 'Online') or 'Online',
+            'payment_status': (getattr(self, 'payment_status', 'Paid') or 'Paid').lower(),
+            'paymentStatus': getattr(self, 'payment_status', 'Paid') or 'Paid',
             'status': stat_lower,
             'status_display': stat_display,
             'subtotal': total_amount_val,
@@ -1076,6 +1078,132 @@ class AdminNotification(models.Model):
             'reference_id': self.reference_id or '',
             'is_read': self.is_read,
             'time_ago': time_ago,
+            'created_at': dt.strftime('%d %b %Y, %I:%M %p') if dt else '',
+            'created_at_iso': dt.isoformat() if dt else '',
+        }
+
+
+class PaymentTransaction(models.Model):
+    """Real payment transaction ledger linked to orders for revenue and payment reports."""
+    STATUS_CHOICES = [
+        ('Paid', 'Paid'),
+        ('Pending', 'Pending'),
+        ('Refunded', 'Refunded'),
+        ('Failed', 'Failed'),
+    ]
+
+    id = models.BigAutoField(primary_key=True)
+    transaction_id = models.CharField(max_length=80, unique=True, db_index=True)
+    order = models.ForeignKey(
+        Order,
+        on_delete=models.CASCADE,
+        related_name='payment_transactions',
+        db_column='order_id'
+    )
+    customer = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='payment_transactions'
+    )
+    amount = models.DecimalField(max_digits=10, decimal_places=2, default=0.00)
+    payment_method = models.CharField(max_length=40, default='Online', db_index=True)
+    status = models.CharField(max_length=30, choices=STATUS_CHOICES, default='Paid', db_index=True)
+    notes = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+    updated_at = models.DateTimeField(auto_now=True)
+
+    objects = models.Manager()
+
+    class Meta:
+        verbose_name = 'Payment Transaction'
+        verbose_name_plural = 'Payment Transactions'
+        ordering = ['-created_at']
+
+    def to_dict(self):
+        from django.utils import timezone
+        dt = timezone.localtime(self.created_at) if self.created_at else None
+        ord_obj = getattr(self, 'order', None)
+        cust_obj = getattr(self, 'customer', None)
+        cust_name = (
+            (cust_obj.get_full_name() or cust_obj.first_name or cust_obj.username)
+            if cust_obj else (ord_obj.to_dict().get('customer_name') if ord_obj else 'Guest Customer')
+        )
+        return {
+            'id': self.id,
+            'transaction_id': self.transaction_id,
+            'order_id': self.order_id,
+            'order_number': ord_obj.order_number if ord_obj else '',
+            'order_status': ord_obj.status if ord_obj else '',
+            'customer_name': cust_name,
+            'amount': float(str(self.amount or 0)),
+            'payment_method': self.payment_method,
+            'status': self.status,
+            'notes': self.notes or '',
+            'created_at': dt.strftime('%d %b %Y, %I:%M %p') if dt else '',
+            'created_at_iso': dt.isoformat() if dt else '',
+        }
+
+
+class StockMovement(models.Model):
+    """Inventory movement, restock, sale deduction, and damaged/dead plant audit trail."""
+    MOVEMENT_CHOICES = [
+        ('restock', 'Restock'),
+        ('sale', 'Order Sale'),
+        ('cancel_restore', 'Cancellation Restore'),
+        ('damaged', 'Damaged Plant'),
+        ('dead', 'Dead Plant'),
+        ('adjustment', 'Manual Adjustment'),
+    ]
+
+    id = models.BigAutoField(primary_key=True)
+    product = models.ForeignKey(
+        Product,
+        on_delete=models.CASCADE,
+        related_name='stock_movements',
+        db_column='product_id'
+    )
+    movement_type = models.CharField(max_length=30, choices=MOVEMENT_CHOICES, db_index=True)
+    quantity_change = models.IntegerField(default=0)
+    previous_quantity = models.IntegerField(default=0)
+    new_quantity = models.IntegerField(default=0)
+    reference = models.CharField(max_length=120, blank=True, default='')
+    notes = models.TextField(blank=True, default='')
+    recorded_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        null=True,
+        blank=True,
+        on_delete=models.SET_NULL,
+        related_name='recorded_stock_movements'
+    )
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    objects = models.Manager()
+
+    class Meta:
+        verbose_name = 'Stock Movement'
+        verbose_name_plural = 'Stock Movements'
+        ordering = ['-created_at']
+
+    def to_dict(self):
+        from django.utils import timezone
+        dt = timezone.localtime(self.created_at) if self.created_at else None
+        prod = getattr(self, 'product', None)
+        rec = getattr(self, 'recorded_by', None)
+        return {
+            'id': self.id,
+            'product_id': self.product_id,
+            'product_name': prod.name if prod else f'Product #{self.product_id}',
+            'category_name': prod.category.name if (prod and prod.category) else 'Uncategorized',
+            'movement_type': self.movement_type,
+            'movement_label': self.get_movement_type_display(),
+            'quantity_change': self.quantity_change,
+            'previous_quantity': self.previous_quantity,
+            'new_quantity': self.new_quantity,
+            'reference': self.reference or '',
+            'notes': self.notes or '',
+            'recorded_by': (rec.get_full_name() or rec.first_name or rec.username) if rec else 'System',
             'created_at': dt.strftime('%d %b %Y, %I:%M %p') if dt else '',
             'created_at_iso': dt.isoformat() if dt else '',
         }

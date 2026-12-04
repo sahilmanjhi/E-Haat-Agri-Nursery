@@ -8,7 +8,6 @@ import {
   Package,
   Bell,
   ClipboardList,
-  Monitor,
   ArrowLeft,
   AlertTriangle,
   CheckCircle2,
@@ -47,21 +46,21 @@ export const SETTINGS_CARDS = [
   },
   {
     id: 'orders',
-    title: 'Order Configuration',
+    title: 'Order Settings',
     description: 'Configure order management and cancellation rules.',
     icon: ShoppingBag,
     badge: 'Order Rules'
   },
   {
     id: 'inventory',
-    title: 'Inventory Configuration',
+    title: 'Inventory Settings',
     description: 'Manage inventory preferences and stock alerts.',
     icon: Package,
     badge: 'Stock Rules'
   },
   {
     id: 'notifications',
-    title: 'Notification Preferences',
+    title: 'Notification Settings',
     description: 'Control important store and administrative notifications.',
     icon: Bell,
     badge: 'Alerts'
@@ -72,13 +71,6 @@ export const SETTINGS_CARDS = [
     description: 'Monitor important administrative activities and account actions.',
     icon: ClipboardList,
     badge: 'Audit Trail'
-  },
-  {
-    id: 'system',
-    title: 'System Information',
-    description: 'View basic information about the store system.',
-    icon: Monitor,
-    badge: 'Diagnostics'
   }
 ];
 

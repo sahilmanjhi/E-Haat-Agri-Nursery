@@ -278,6 +278,38 @@ export async function submitOrder(orderData) {
   }
 }
 
+export async function cancelCustomerOrder(orderNumber, { reason, phone = '', email = '' } = {}) {
+  try {
+    const res = await fetch(`${API_BASE}/orders/${encodeURIComponent(orderNumber)}/cancel/`, {
+      method: 'POST',
+      headers: getAuthHeaders({ 'Content-Type': 'application/json' }),
+      credentials: 'include',
+      body: JSON.stringify({
+        reason: reason || '',
+        phone: phone || undefined,
+        email: email || undefined
+      })
+    });
+    const result = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        status: 'error',
+        code: result.code || `HTTP_${res.status}`,
+        message: result.message || `Order cancellation failed (HTTP ${res.status}).`
+      };
+    }
+    notifyDataChanged();
+    return result;
+  } catch (err) {
+    console.error('[Backend] Customer order cancellation error:', err);
+    return {
+      status: 'error',
+      code: 'NETWORK_ERROR',
+      message: 'Network error. Unable to connect to order server.'
+    };
+  }
+}
+
 // ---------------------------------------------------------------------------
 //  Cart API helpers (Database-backed Cart & CartItem models)
 // ---------------------------------------------------------------------------
@@ -1582,6 +1614,55 @@ export function markAdminNotificationsRead(id = null) {
   return adminSettingsRequest('/admin/notifications/mark-read/', {
     method: 'POST',
     body: id ? { id } : { mark_all: true }
+  });
+}
+
+function buildReportsParams({ preset = 'this_month', dateFrom = '', dateTo = '' } = {}) {
+  const params = new URLSearchParams();
+  params.set('preset', preset || 'this_month');
+  if (preset === 'custom') {
+    if (dateFrom) params.set('date_from', dateFrom);
+    if (dateTo) params.set('date_to', dateTo);
+  }
+  return params;
+}
+
+export function fetchAdminReports(filters = {}) {
+  const params = buildReportsParams(filters);
+  return adminSettingsRequest(`/admin/reports/?${params.toString()}`);
+}
+
+export async function exportAdminReportsFile(filters = {}, format = 'excel') {
+  try {
+    const params = buildReportsParams(filters);
+    params.set('export', format);
+    const res = await fetch(`${API_BASE}/admin/reports/?${params.toString()}`, {
+      headers: getAdminAuthHeaders(),
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      return { status: 'error', message: 'Failed to export report.' };
+    }
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = format === 'csv' ? 'itmu_ehaat_reports.csv' : 'itmu_ehaat_reports.xls';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+    return { status: 'success' };
+  } catch (err) {
+    return { status: 'error', message: 'Network error while exporting report.' };
+  }
+}
+
+export function recordAdminStockLoss(payload) {
+  return adminSettingsRequest('/admin/reports/stock-loss/', {
+    method: 'POST',
+    body: payload,
+    triggerSync: true
   });
 }
 

@@ -69,6 +69,8 @@ urlpatterns = [
     path('admin/settings/system-info/', views.admin_settings_system_info, name='admin_settings_system_info'),
     path('admin/notifications/', views.admin_notifications_list, name='admin_notifications_list'),
     path('admin/notifications/mark-read/', views.admin_notifications_mark_read, name='admin_notifications_mark_read'),
+    path('admin/reports/', views.admin_reports_summary, name='admin_reports_summary'),
+    path('admin/reports/stock-loss/', views.admin_record_stock_loss, name='admin_record_stock_loss'),
 
     # Backward-compatible OTP endpoints (deprecated)
     path('auth/send-otp/', views.send_otp, name='send_otp'),

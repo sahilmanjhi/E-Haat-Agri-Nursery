@@ -390,3 +390,280 @@ class AdminSettingsAPITests(TestCase):
         )
         self.assertEqual(mark_res.status_code, 200)
         self.assertEqual(mark_res.json()['unread_count'], data['unread_count'] - 1)
+
+
+class CustomerOrderCancellationTests(TestCase):
+    def setUp(self):
+        from authentication.models import Category, Product, Order, OrderItem
+        self.customer = User.objects.create_user(
+            username='cust_cancel',
+            email='cust_cancel@example.com',
+            password='Password123',
+            first_name='Meera',
+        )
+        assign_role(self.customer, 'Customer')
+
+        self.other_customer = User.objects.create_user(
+            username='cust_other',
+            email='cust_other@example.com',
+            password='Password123',
+            first_name='Other',
+        )
+        assign_role(self.other_customer, 'Customer')
+
+        self.cat = Category.objects.create(name='Flowering Plants')
+        self.product = Product.objects.create(
+            name='Peace Lily',
+            category=self.cat,
+            price=350,
+            reorder_level=5,
+        )
+        self.stock = self.product.stocks.first()
+        self.stock.quantity = 10
+        self.stock.save()
+
+        self.Order = Order
+        self.OrderItem = OrderItem
+
+    def _login_customer(self, email='cust_cancel@example.com'):
+        res = self.client.post(
+            '/api/auth/login/',
+            data=f'{{"identifier":"{email}","password":"Password123"}}',
+            content_type='application/json'
+        )
+        self.assertEqual(res.status_code, 200)
+        return res.json()['token']
+
+    def test_customer_cancel_pending_order_restores_stock_once(self):
+        import json
+        token = self._login_customer()
+        # Place real order (deducts 3 units from 10 -> 7)
+        place_res = self.client.post(
+            '/api/orders/',
+            data=json.dumps({
+                'items': [{'product_id': self.product.id, 'quantity': 3}],
+                'customer': {'email': 'cust_cancel@example.com', 'name': 'Meera', 'address': 'Hostel A'}
+            }),
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {token}'
+        )
+        self.assertEqual(place_res.status_code, 201)
+        order_num = place_res.json()['order_number']
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.quantity, 7)
+
+        # Missing reason rejected
+        bad_res = self.client.post(
+            f'/api/orders/{order_num}/cancel/',
+            data=json.dumps({'reason': ''}),
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {token}'
+        )
+        self.assertEqual(bad_res.status_code, 400)
+
+        # Another customer cannot cancel
+        other_tok = self._login_customer('cust_other@example.com')
+        forbidden_res = self.client.post(
+            f'/api/orders/{order_num}/cancel/',
+            data=json.dumps({'reason': 'Ordered by mistake'}),
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {other_tok}'
+        )
+        self.assertEqual(forbidden_res.status_code, 403)
+
+        # Eligible Pending cancel succeeds and restores 3 units (7 -> 10)
+        ok_res = self.client.post(
+            f'/api/orders/{order_num}/cancel/',
+            data=json.dumps({'reason': 'Ordered the wrong product'}),
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {token}'
+        )
+        self.assertEqual(ok_res.status_code, 200)
+        self.assertEqual(ok_res.json()['restored_units'], 3)
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.quantity, 10)
+
+        ord_obj = self.Order.objects.get(order_number=order_num)
+        self.assertEqual(ord_obj.status, 'Cancelled')
+        self.assertEqual(ord_obj.cancellation_reason, 'Ordered the wrong product')
+        self.assertIsNotNone(ord_obj.cancelled_at)
+
+        # Duplicate cancellation MUST fail and NOT restore stock again
+        dup_res = self.client.post(
+            f'/api/orders/{order_num}/cancel/',
+            data=json.dumps({'reason': 'Ordered by mistake'}),
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {token}'
+        )
+        self.assertEqual(dup_res.status_code, 400)
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.quantity, 10)
+
+    def test_customer_cannot_cancel_delivered_or_completed_orders(self):
+        import json
+        token = self._login_customer()
+        for blocked_status in ['Out for Delivery', 'Delivered', 'Completed']:
+            ord_obj = self.Order.objects.create(
+                customer=self.customer,
+                order_number=f'EHAAT-BLK-{blocked_status[:4].upper()}',
+                total_amount=350,
+                status=blocked_status,
+                shipping_address='Campus'
+            )
+            self.OrderItem.objects.create(order=ord_obj, product=self.product, quantity=1, unit_price=350, subtotal=350)
+            res = self.client.post(
+                f'/api/orders/{ord_obj.order_number}/cancel/',
+                data=json.dumps({'reason': 'Order taking too long'}),
+                content_type='application/json',
+                HTTP_AUTHORIZATION=f'Bearer {token}'
+            )
+            self.assertEqual(res.status_code, 400, f'Expected 400 for status {blocked_status}')
+            ord_obj.refresh_from_db()
+            self.assertEqual(ord_obj.status, blocked_status)
+
+    def test_customer_can_cancel_until_shipped(self):
+        import json
+        token = self._login_customer()
+        eligible_statuses = ['Order Placed', 'Confirmed', 'Preparing', 'Ready for Pickup', 'Shipped']
+        for idx, elig_status in enumerate(eligible_statuses):
+            ord_num = f'EHAAT-ELIG-{idx}'
+            ord_obj = self.Order.objects.create(
+                customer=self.customer,
+                order_number=ord_num,
+                total_amount=350,
+                status=elig_status,
+                shipping_address='Campus'
+            )
+            self.OrderItem.objects.create(order=ord_obj, product=self.product, quantity=1, unit_price=350, subtotal=350)
+            res = self.client.post(
+                f'/api/orders/{ord_num}/cancel/',
+                data=json.dumps({'reason': 'Ordered by mistake'}),
+                content_type='application/json',
+                HTTP_AUTHORIZATION=f'Bearer {token}'
+            )
+            self.assertEqual(res.status_code, 200, f'Expected 200 for eligible status {elig_status}')
+            self.assertEqual(res.json()['restored_units'], 1)
+            ord_obj.refresh_from_db()
+            self.assertEqual(ord_obj.status, 'Cancelled')
+        self.stock.refresh_from_db()
+        self.assertEqual(self.stock.quantity, 10 + len(eligible_statuses))
+
+
+class ReportsAnalyticsTests(TestCase):
+    def setUp(self):
+        from authentication.models import Category, Product
+        self.admin_user = User.objects.create_user(
+            username='rep_admin',
+            email='rep_admin@itm-ehaat.in',
+            password='Password123',
+            first_name='Reports',
+            last_name='Admin',
+            is_staff=True,
+        )
+        assign_role(self.admin_user, 'Admin')
+
+        self.customer = User.objects.create_user(
+            username='rep_cust',
+            email='rep_cust@example.com',
+            password='Password123',
+            first_name='Kiran',
+        )
+        assign_role(self.customer, 'Customer')
+
+        self.cat = Category.objects.create(name='Indoor Plants')
+        self.prod_a = Product.objects.create(name='Monstera', category=self.cat, price=350, reorder_level=5)
+        self.prod_b = Product.objects.create(name='Jade Plant', category=self.cat, price=150, reorder_level=5)
+        self.stk_a = self.prod_a.stocks.first()
+        self.stk_a.quantity = 20
+        self.stk_a.save()
+        self.stk_b = self.prod_b.stocks.first()
+        self.stk_b.quantity = 4
+        self.stk_b.save()
+
+    def _login_admin(self):
+        res = self.client.post(
+            '/api/auth/admin/login/',
+            data='{"email":"rep_admin@itm-ehaat.in","password":"Password123"}',
+            content_type='application/json'
+        )
+        self.assertEqual(res.status_code, 200)
+        return res.json()['token']
+
+    def test_reports_require_admin_auth(self):
+        res = self.client.get('/api/admin/reports/')
+        self.assertEqual(res.status_code, 401)
+
+    def test_reports_revenue_excludes_unpaid_cod_and_cancelled_no_duplicate_items(self):
+        import json
+        admin_tok = self._login_admin()
+
+        # Order 1: Paid UPI multi-item order (2x 350 + 1x 150 = 850, free shipping >= 499)
+        res1 = self.client.post(
+            '/api/orders/',
+            data=json.dumps({
+                'items': [
+                    {'product_id': self.prod_a.id, 'quantity': 2},
+                    {'product_id': self.prod_b.id, 'quantity': 1},
+                ],
+                'payment_method': 'upi',
+                'customer': {'email': 'rep_cust@example.com', 'name': 'Kiran', 'address': 'Campus'}
+            }),
+            content_type='application/json'
+        )
+        self.assertEqual(res1.status_code, 201)
+
+        # Order 2: Pending COD order (1x 350 = 350, shipping 79 -> 429 pending)
+        res2 = self.client.post(
+            '/api/orders/',
+            data=json.dumps({
+                'items': [{'product_id': self.prod_a.id, 'quantity': 1}],
+                'payment_method': 'cod',
+                'customer': {'email': 'rep_cust@example.com', 'name': 'Kiran', 'address': 'Campus'}
+            }),
+            content_type='application/json'
+        )
+        self.assertEqual(res2.status_code, 201)
+
+        # Order 3: Paid UPI order then Cancelled (1x 350 + 79 shipping = 429 refunded)
+        res3 = self.client.post(
+            '/api/orders/',
+            data=json.dumps({
+                'items': [{'product_id': self.prod_a.id, 'quantity': 1}],
+                'payment_method': 'upi',
+                'customer': {'email': 'rep_cust@example.com', 'name': 'Kiran', 'address': 'Campus'}
+            }),
+            content_type='application/json'
+        )
+        self.assertEqual(res3.status_code, 201)
+        cancel_num = res3.json()['order_number']
+        cancel_res = self.client.post(
+            f'/api/orders/{cancel_num}/cancel/',
+            data=json.dumps({'reason': 'Ordered by mistake', 'email': 'rep_cust@example.com'}),
+            content_type='application/json'
+        )
+        self.assertEqual(cancel_res.status_code, 200)
+
+        # Record 2 damaged plants on prod_a
+        loss_res = self.client.post(
+            '/api/admin/reports/stock-loss/',
+            data=json.dumps({'product_id': self.prod_a.id, 'movement_type': 'damaged', 'quantity': 2, 'notes': 'Broken stem'}),
+            content_type='application/json',
+            HTTP_AUTHORIZATION=f'Bearer {admin_tok}'
+        )
+        self.assertEqual(loss_res.status_code, 201)
+
+        rep = self.client.get('/api/admin/reports/?preset=today', HTTP_AUTHORIZATION=f'Bearer {admin_tok}')
+        self.assertEqual(rep.status_code, 200)
+        d = rep.json()
+
+        self.assertEqual(d['overview']['total_revenue'], 850.0)
+        self.assertEqual(d['overview']['pending_payments'], 429.0)
+        self.assertEqual(d['overview']['total_orders'], 3)
+        self.assertEqual(d['overview']['cancelled_orders'], 1)
+        self.assertEqual(d['overview']['total_products_sold'], 4)
+        self.assertEqual(len(d['inventory']['damaged_dead_records']), 1)
+        self.assertEqual(len(d['inventory']['low_stock_products']), 1)
+
+        xls = self.client.get('/api/admin/reports/?preset=today&export=excel', HTTP_AUTHORIZATION=f'Bearer {admin_tok}')
+        self.assertEqual(xls.status_code, 200)
+        self.assertIn('ms-excel', xls['Content-Type'])

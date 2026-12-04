@@ -8,11 +8,7 @@ import {
   Save,
   RefreshCw,
   Download,
-  Lock,
-  Database,
-  Server,
-  CheckCircle2,
-  XCircle
+  Lock
 } from 'lucide-react';
 import { SettingsToggleRow } from './SettingsShared';
 
@@ -291,7 +287,7 @@ export function OrderConfigPanel({
 
   const handleSavePolicy = (e) => {
     e.preventDefault();
-    onSavePolicy({ ...policy, section: 'Order Configuration' });
+    onSavePolicy({ ...policy, section: 'Order Settings' });
   };
 
   const handleCancelOrderClick = () => {
@@ -685,105 +681,6 @@ export function SecurityLogsPanel({
             </tbody>
           </table>
         </div>
-      </div>
-    </div>
-  );
-}
-
-export function SystemInfoPanel({ systemInfo, loading, onRefresh }) {
-  const sys = systemInfo || {};
-  const counts = sys.records_summary || {};
-  const isDbConnected = sys.database_status === 'Connected';
-
-  return (
-    <div className="itmu-settings-stack">
-      <div className="itmu-settings-panel-card">
-        <div className="itmu-settings-card-header-row">
-          <div>
-            <h3 className="itmu-settings-subhead">Application &amp; Runtime Status</h3>
-            <p className="itmu-settings-subdesc">Live health indicators and safe runtime configuration summary.</p>
-          </div>
-          <button type="button" className="itmu-btn-outline" onClick={onRefresh} disabled={loading}>
-            <RefreshCw size={14} className={loading ? 'itmu-spin' : ''} />
-            <span>Refresh Status</span>
-          </button>
-        </div>
-
-        {loading && !systemInfo ? (
-          <div className="itmu-settings-loading-box">Checking database and API health...</div>
-        ) : (
-          <>
-            <div className="itmu-settings-sys-grid">
-              <div className="itmu-settings-sys-item">
-                <span className="itmu-settings-info-k">Application Name</span>
-                <strong className="itmu-settings-info-v">{sys.application_name || 'ITM E-Haat'}</strong>
-              </div>
-              <div className="itmu-settings-sys-item">
-                <span className="itmu-settings-info-k">Application Version</span>
-                <strong className="itmu-settings-info-v">v{sys.application_version || '1.0.0'}</strong>
-              </div>
-              <div className="itmu-settings-sys-item">
-                <span className="itmu-settings-info-k">Database Connection Status</span>
-                <div className="itmu-settings-pill-row">
-                  <span className={`itmu-settings-status-pill ${isDbConnected ? 'is-success' : 'is-danger'}`}>
-                    {isDbConnected ? <CheckCircle2 size={13} /> : <XCircle size={13} />}
-                    <span>{sys.database_status || 'Unknown'}</span>
-                  </span>
-                  {sys.database_engine && <span className="itmu-settings-neutral-pill"><Database size={12} /> {sys.database_engine}</span>}
-                </div>
-              </div>
-              <div className="itmu-settings-sys-item">
-                <span className="itmu-settings-info-k">Backend API Status</span>
-                <span className="itmu-settings-status-pill is-success">
-                  <Server size={13} />
-                  <span>{sys.backend_api_status || 'Operational'}</span>
-                </span>
-              </div>
-              <div className="itmu-settings-sys-item">
-                <span className="itmu-settings-info-k">Current Environment</span>
-                <strong className="itmu-settings-info-v">{sys.environment || 'Development'}</strong>
-              </div>
-              <div className="itmu-settings-sys-item">
-                <span className="itmu-settings-info-k">Last Updated Information</span>
-                <strong className="itmu-settings-info-v">{sys.last_updated || '—'}</strong>
-              </div>
-              <div className="itmu-settings-sys-item">
-                <span className="itmu-settings-info-k">Framework &amp; Python</span>
-                <strong className="itmu-settings-info-v">Django {sys.django_version || '—'} · Python {sys.python_version || '—'}</strong>
-              </div>
-              <div className="itmu-settings-sys-item">
-                <span className="itmu-settings-info-k">Server Timezone</span>
-                <strong className="itmu-settings-info-v">{sys.timezone || 'Asia/Kolkata'}</strong>
-              </div>
-            </div>
-
-            <div className="itmu-settings-subsection">
-              <h4 className="itmu-settings-subhead-sm">Live Database Entity Counts</h4>
-              <div className="itmu-settings-info-strip">
-                <div>
-                  <span className="itmu-settings-info-k">Products</span>
-                  <strong className="itmu-settings-info-v">{counts.products ?? '—'}</strong>
-                </div>
-                <div>
-                  <span className="itmu-settings-info-k">Categories</span>
-                  <strong className="itmu-settings-info-v">{counts.categories ?? '—'}</strong>
-                </div>
-                <div>
-                  <span className="itmu-settings-info-k">Orders</span>
-                  <strong className="itmu-settings-info-v">{counts.orders ?? '—'}</strong>
-                </div>
-                <div>
-                  <span className="itmu-settings-info-k">Customers</span>
-                  <strong className="itmu-settings-info-v">{counts.customers ?? '—'}</strong>
-                </div>
-                <div>
-                  <span className="itmu-settings-info-k">Security Logs</span>
-                  <strong className="itmu-settings-info-v">{counts.audit_logs ?? '—'}</strong>
-                </div>
-              </div>
-            </div>
-          </>
-        )}
       </div>
     </div>
   );

@@ -17,8 +17,7 @@ import {
 import {
   CustomerControlsPanel,
   OrderConfigPanel,
-  SecurityLogsPanel,
-  SystemInfoPanel
+  SecurityLogsPanel
 } from '../components/settings/SettingsOperationsPanels';
 import {
   fetchAdminSettings,
@@ -34,8 +33,7 @@ import {
   cancelOrderFromSettings,
   updateOrderRefundStatus,
   fetchSecurityLogs,
-  exportSecurityLogsCsv,
-  fetchSystemInfo
+  exportSecurityLogsCsv
 } from '../services/api';
 
 export default function AdminSettings({ onNavigate, onLogout }) {
@@ -77,10 +75,6 @@ export default function AdminSettings({ onNavigate, onLogout }) {
     dateTo: ''
   });
 
-  // System Info
-  const [systemInfo, setSystemInfo] = useState(null);
-  const [loadingSystem, setLoadingSystem] = useState(false);
-
   // Confirmation modal state
   const [confirmState, setConfirmState] = useState({
     open: false,
@@ -99,10 +93,9 @@ export default function AdminSettings({ onNavigate, onLogout }) {
 
   const loadBaseData = useCallback(async () => {
     setLoadingSettings(true);
-    const [cfgRes, profRes, sysRes] = await Promise.all([
+    const [cfgRes, profRes] = await Promise.all([
       fetchAdminSettings(),
-      fetchAdminProfile(),
-      fetchSystemInfo()
+      fetchAdminProfile()
     ]);
     if (cfgRes?.status === 'success') {
       setSettingsData(cfgRes.settings);
@@ -110,7 +103,6 @@ export default function AdminSettings({ onNavigate, onLogout }) {
       showFeedback('error', cfgRes.message);
     }
     if (profRes?.status === 'success') setProfileData(profRes.profile);
-    if (sysRes?.status === 'success') setSystemInfo(sysRes.system);
     setLoadingSettings(false);
   }, [showFeedback]);
 
@@ -155,11 +147,6 @@ export default function AdminSettings({ onNavigate, onLogout }) {
         showFeedback('error', res.message);
       }
       setLoadingLogs(false);
-    } else if (sectionId === 'system') {
-      setLoadingSystem(true);
-      const res = await fetchSystemInfo();
-      if (res?.status === 'success') setSystemInfo(res.system);
-      setLoadingSystem(false);
     }
   }, [logFilters, showFeedback]);
 
@@ -384,11 +371,9 @@ export default function AdminSettings({ onNavigate, onLogout }) {
       case 'notifications':
         return '6 Alert Channels';
       case 'logs':
-        return systemInfo?.records_summary?.audit_logs != null
-          ? `${systemInfo.records_summary.audit_logs} Logged Events`
+        return logs.length > 0
+          ? `${logs.length} Logged Events`
           : 'Immutable Audit Trail';
-      case 'system':
-        return systemInfo?.database_status ? `DB: ${systemInfo.database_status}` : 'System Health';
       default:
         return '';
     }
@@ -433,7 +418,7 @@ export default function AdminSettings({ onNavigate, onLogout }) {
                 <SettingsIcon size={22} />
               </span>
               <h1 className="itmu-settings-page-title">Settings</h1>
-              <span className="itmu-settings-count-pill">9 Categories</span>
+              <span className="itmu-settings-count-pill">{SETTINGS_CARDS.length} Categories</span>
             </div>
             <p className="itmu-settings-page-subtitle">
               Manage your store preferences, security, operations, and system configurations from one place.
@@ -587,14 +572,6 @@ export default function AdminSettings({ onNavigate, onLogout }) {
                 onChangeFilters={setLogFilters}
                 onApplyFilters={handleFilterLogs}
                 onExportCsv={handleExportLogs}
-              />
-            )}
-
-            {activeSection === 'system' && (
-              <SystemInfoPanel
-                systemInfo={systemInfo}
-                loading={loadingSystem}
-                onRefresh={() => loadSectionData('system')}
               />
             )}
           </div>

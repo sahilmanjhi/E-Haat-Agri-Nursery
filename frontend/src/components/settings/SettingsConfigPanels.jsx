@@ -455,7 +455,7 @@ export function InventoryConfigPanel({ settings, saving, onSave, onShowFeedback 
       onShowFeedback('error', 'Low Stock Threshold must be a whole number between 0 and 10,000.');
       return;
     }
-    onSave({ ...form, low_stock_threshold: thr, section: 'Inventory Configuration' });
+    onSave({ ...form, low_stock_threshold: thr, section: 'Inventory Settings' });
   };
 
   return (
@@ -554,7 +554,7 @@ export function NotificationPreferencesPanel({ settings, saving, onSave }) {
 
   const handleSubmit = (e) => {
     e.preventDefault();
-    onSave({ ...form, section: 'Notification Preferences' });
+    onSave({ ...form, section: 'Notification Settings' });
   };
 
   return (
@@ -607,7 +607,7 @@ export function NotificationPreferencesPanel({ settings, saving, onSave }) {
       <div className="itmu-settings-panel-footer">
         <span className="itmu-settings-meta-note">
           <CheckCircle2 size={14} style={{ verticalAlign: 'middle', marginRight: 4, color: '#047857' }} />
-          Notification preferences persist in database
+          Notification settings persist in database
         </span>
         <button type="submit" className="itmu-settings-save-btn" disabled={saving}>
           <Save size={16} />

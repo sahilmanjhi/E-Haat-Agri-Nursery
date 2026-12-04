@@ -1123,6 +1123,32 @@ export default function AdminOrders({ onLogout, onNavigate }) {
                                 <span style={{ fontFamily: 'monospace' }}>{ord.tracking_number}</span>
                               </div>
                             )}
+
+                            {/* Cancellation reason & date/time snippet */}
+                            {ord.status === 'cancelled' && (ord.cancellation_reason || ord.cancelled_at) && (
+                              <div style={{
+                                marginTop: 6,
+                                padding: '5px 8px',
+                                borderRadius: 6,
+                                background: '#FFF1F2',
+                                border: '1px solid #FECDD3',
+                                fontSize: '0.72rem',
+                                color: '#9F1239',
+                                maxWidth: 220,
+                                lineHeight: 1.35
+                              }}>
+                                {ord.cancellation_reason && (
+                                  <div style={{ fontWeight: 700, wordBreak: 'break-word' }}>
+                                    Reason: {ord.cancellation_reason}
+                                  </div>
+                                )}
+                                {ord.cancelled_at && (
+                                  <div style={{ opacity: 0.85, marginTop: 2 }}>
+                                    Cancelled: {ord.cancelled_at}
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </div>
                         </td>
 
@@ -1427,6 +1453,68 @@ export default function AdminOrders({ onLogout, onNavigate }) {
                 </div>
               </div>
 
+              {/* Cancellation Details Banner Card (Preserved for Admin Reporting & Audit) */}
+              {selectedOrder.status === 'cancelled' && (
+                <div style={{
+                  background: '#FFF1F2',
+                  border: '1.5px solid #FECDD3',
+                  borderRadius: 12,
+                  padding: '16px 20px',
+                  marginBottom: 24
+                }}>
+                  <div style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 8,
+                    fontSize: '0.84rem',
+                    fontWeight: 800,
+                    textTransform: 'uppercase',
+                    letterSpacing: '0.04em',
+                    color: '#BE123C',
+                    marginBottom: 10
+                  }}>
+                    <XCircle size={17} />
+                    <span>Order Cancellation Record</span>
+                  </div>
+                  <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))', gap: 12 }}>
+                    <div>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#881337', textTransform: 'uppercase' }}>
+                        Cancellation Reason
+                      </div>
+                      <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#4C0519', marginTop: 2 }}>
+                        {selectedOrder.cancellation_reason || 'Not specified'}
+                      </div>
+                    </div>
+                    <div>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#881337', textTransform: 'uppercase' }}>
+                        Cancelled Date &amp; Time
+                      </div>
+                      <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#4C0519', marginTop: 2 }}>
+                        {selectedOrder.cancelled_at || 'Recorded'}
+                      </div>
+                    </div>
+                    {selectedOrder.cancelled_by && (
+                      <div>
+                        <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#881337', textTransform: 'uppercase' }}>
+                          Cancelled By
+                        </div>
+                        <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#4C0519', marginTop: 2 }}>
+                          {selectedOrder.cancelled_by}
+                        </div>
+                      </div>
+                    )}
+                    <div>
+                      <div style={{ fontSize: '0.72rem', fontWeight: 700, color: '#881337', textTransform: 'uppercase' }}>
+                        Refund Status
+                      </div>
+                      <div style={{ fontSize: '0.88rem', fontWeight: 700, color: '#4C0519', marginTop: 2 }}>
+                        {selectedOrder.refund_status || 'Pending'}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+
               {/* Status Updater Card */}
               <div style={{
                 background: '#FFFFFF',
@@ -1474,6 +1562,7 @@ export default function AdminOrders({ onLogout, onNavigate }) {
                       }}
                     >
                       <option value="pending">Pending (Order Placed)</option>
+                      <option value="confirmed">Confirmed (Approved Order)</option>
                       <option value="processing">Processing (Packing & Quality Inspection)</option>
                       <option value="dispatched">Dispatched (Handed to Delivery Courier)</option>
                       <option value="out_for_delivery">Out for Delivery (With Delivery Agent)</option>

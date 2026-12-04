@@ -8,10 +8,11 @@ import csv
 import io
 import platform
 import django
-from datetime import timedelta, datetime
+from datetime import timedelta, datetime, date
 from decimal import Decimal
 from django.conf import settings
-from django.db.models import Q, Count, Sum, F
+from django.db.models import Q, Count, Sum, F, Avg, Max, DecimalField, Value
+from django.db.models.functions import TruncDate, TruncWeek, TruncMonth, Coalesce
 from django.db import transaction, connection
 from django.utils import timezone
 from django.http import JsonResponse, HttpResponse
@@ -24,12 +25,14 @@ from django.core.mail import send_mail
 try:
     from .models import (
         Category, Product, Stock, Role, UserProfile, Order, OrderItem, Cart, CartItem,
-        StoreSettings, AdminActivityLog, AdminNotification, DEFAULT_ALLOWED_STATUS_TRANSITIONS
+        StoreSettings, AdminActivityLog, AdminNotification, PaymentTransaction, StockMovement,
+        DEFAULT_ALLOWED_STATUS_TRANSITIONS
     )
 except ImportError:
     from authentication.models import (
         Category, Product, Stock, Role, UserProfile, Order, OrderItem, Cart, CartItem,
-        StoreSettings, AdminActivityLog, AdminNotification, DEFAULT_ALLOWED_STATUS_TRANSITIONS
+        StoreSettings, AdminActivityLog, AdminNotification, PaymentTransaction, StockMovement,
+        DEFAULT_ALLOWED_STATUS_TRANSITIONS
     )
 
 # Ephemeral in-memory caches for verification codes (No database storage)
@@ -314,6 +317,28 @@ def create_admin_notification(category, title, message, target_path='/admin/orde
             message=str(message or ''),
             target_path=str(target_path or '/admin/orders')[:150],
             reference_id=str(reference_id or '')[:100],
+        )
+    except Exception:
+        pass
+
+
+def record_stock_movement(product, movement_type, prev_qty, new_qty, reference='', notes='', user=None):
+    """Record an inventory stock movement entry when stock changes or loss is logged."""
+    try:
+        p_qty = int(prev_qty or 0)
+        n_qty = int(new_qty or 0)
+        diff = n_qty - p_qty
+        if diff == 0 and movement_type not in ('damaged', 'dead'):
+            return
+        StockMovement.objects.create(
+            product=product,
+            movement_type=movement_type,
+            quantity_change=diff,
+            previous_quantity=p_qty,
+            new_quantity=n_qty,
+            reference=str(reference or '')[:120],
+            notes=str(notes or ''),
+            recorded_by=user if (user and getattr(user, 'is_authenticated', False)) else None,
         )
     except Exception:
         pass
@@ -1309,6 +1334,7 @@ def inventory_quick_update(request, pk):
         product=product,
         defaults={'quantity': 25, 'reserved_quantity': 0, 'reorder_level': getattr(product, 'reorder_level', 5)}
     )
+    prev_qty = int(stock_obj.quantity or 0)
 
     if 'quantity' in payload or 'stockQuantity' in payload:
         try:
@@ -1341,8 +1367,20 @@ def inventory_quick_update(request, pk):
 
     stock_obj.save()
     invalidate_catalog_cache()
+    admin_actor = _get_authenticated_user(request)
+    if stock_obj.quantity != prev_qty:
+        mv_type = 'restock' if stock_obj.quantity > prev_qty else 'adjustment'
+        record_stock_movement(
+            product,
+            mv_type,
+            prev_qty,
+            stock_obj.quantity,
+            reference='Manual Stock Update',
+            notes=str(payload.get('notes') or f'Admin adjusted stock from {prev_qty} to {stock_obj.quantity}'),
+            user=admin_actor,
+        )
     log_admin_activity(
-        _get_authenticated_user(request),
+        admin_actor,
         'Stock Updated',
         'Product',
         f'Product #{product.id}',
@@ -1376,6 +1414,7 @@ def inventory_batch_restock(request):
         return JsonResponse({'status': 'error', 'message': 'Invalid JSON body.'}, status=400)
 
     updated_count = 0
+    batch_admin = _get_authenticated_user(request)
 
     if 'items' in payload and isinstance(payload['items'], list):
         for item in payload['items']:
@@ -1389,8 +1428,19 @@ def inventory_batch_restock(request):
                     )
                     qty = item.get('quantity', 25)
                     try:
+                        prev_q = int(stock_obj.quantity or 0)
                         stock_obj.quantity = max(0, int(qty))
                         stock_obj.save()
+                        if stock_obj.quantity != prev_q:
+                            record_stock_movement(
+                                p,
+                                'restock' if stock_obj.quantity > prev_q else 'adjustment',
+                                prev_q,
+                                stock_obj.quantity,
+                                reference='Batch Stock Update',
+                                notes='Batch inventory update',
+                                user=batch_admin,
+                            )
                         updated_count += 1
                     except (ValueError, TypeError):
                         pass
@@ -1409,8 +1459,19 @@ def inventory_batch_restock(request):
                     product=p,
                     defaults={'quantity': 25, 'reserved_quantity': 0, 'reorder_level': getattr(p, 'reorder_level', 5)}
                 )
-                stock_obj.quantity = max(0, stock_obj.quantity + add_units)
+                prev_q = int(stock_obj.quantity or 0)
+                stock_obj.quantity = max(0, prev_q + add_units)
                 stock_obj.save()
+                if stock_obj.quantity != prev_q:
+                    record_stock_movement(
+                        p,
+                        'restock' if add_units > 0 else 'adjustment',
+                        prev_q,
+                        stock_obj.quantity,
+                        reference='Batch Restock',
+                        notes=f'Batch restocked {add_units:+} unit(s)',
+                        user=batch_admin,
+                    )
                 updated_count += 1
 
     invalidate_catalog_cache()
@@ -1932,6 +1993,20 @@ def create_order(request):
     if cust_email and cust_email not in shipping_address:
         shipping_address = f"{shipping_address} [Email: {cust_email}]"
 
+    raw_pm = str(payload.get('payment_method') or payload.get('paymentMethod') or 'upi').strip().lower()
+    if raw_pm in ('cod', 'cash', 'cash on delivery', 'cash_on_delivery'):
+        pm_display = 'Cash on Delivery'
+        pm_status = 'Pending'
+    elif raw_pm in ('card', 'credit card', 'debit card'):
+        pm_display = 'Card'
+        pm_status = 'Paid'
+    elif raw_pm == 'upi':
+        pm_display = 'UPI'
+        pm_status = 'Paid'
+    else:
+        pm_display = raw_pm.upper() if len(raw_pm) <= 4 else raw_pm.title()
+        pm_status = 'Paid'
+
     with transaction.atomic():
         order = Order.objects.create(
             customer=user,
@@ -1942,7 +2017,19 @@ def create_order(request):
             city=city,
             state=state,
             pincode=pincode,
-            shipping_address=shipping_address
+            shipping_address=shipping_address,
+            payment_method=pm_display,
+            payment_status=pm_status,
+        )
+
+        PaymentTransaction.objects.create(
+            transaction_id=f"TXN-{uuid.uuid4().hex[:10].upper()}",
+            order=order,
+            customer=user,
+            amount=grand_total,
+            payment_method=pm_display,
+            status=pm_status,
+            notes=f'Order {order_id} payment ({pm_display})',
         )
 
         # Link order and persist customer's delivery location to UserProfile in database
@@ -1983,11 +2070,21 @@ def create_order(request):
 
             # Deduct inventory stock in database according to configured deduction rule
             if stock_obj and store_cfg.stock_deduction_rule != 'on_order_confirmation':
+                prev_q = int(stock_obj.quantity or 0)
                 if store_cfg.prevent_negative_stock:
-                    stock_obj.quantity = max(0, stock_obj.quantity - qty)
+                    stock_obj.quantity = max(0, prev_q - qty)
                 else:
-                    stock_obj.quantity = stock_obj.quantity - qty
+                    stock_obj.quantity = prev_q - qty
                 stock_obj.save(update_fields=['quantity'])
+                record_stock_movement(
+                    prod,
+                    'sale',
+                    prev_q,
+                    stock_obj.quantity,
+                    reference=order_id,
+                    notes=f'Sold {qty} unit(s) in Order {order_id}',
+                    user=user,
+                )
 
         # Clear purchased items from customer's database cart
         if user:
@@ -2239,41 +2336,87 @@ def admin_order_delete(request, pk):
 
 
 def _apply_order_cancellation(order, actor_label='Admin', reason='', restore_stock=True, refund_status='Pending'):
-    """Cancel an order atomically, optionally restoring line-item stock once."""
-    already_cancelled = (order.status or '').strip().lower() == 'cancelled'
+    """Cancel an order atomically under row lock, restoring line-item stock at most once."""
     restored_units = 0
+    already_cancelled = False
     with transaction.atomic():
-        if not already_cancelled and restore_stock:
-            for item in order.items.select_related('product').all():
+        locked_order = (
+            Order.objects.select_for_update()
+            .filter(pk=order.pk)
+            .prefetch_related('items', 'items__product')
+            .first()
+        ) or order
+
+        prev_status = (locked_order.status or '').strip().lower()
+        already_cancelled = prev_status == 'cancelled'
+
+        store_cfg = StoreSettings.get_solo()
+        should_restore = (
+            (not already_cancelled)
+            and bool(restore_stock)
+            and not (store_cfg.stock_deduction_rule == 'on_order_confirmation' and prev_status in ('pending', 'order placed', 'order_placed'))
+        )
+
+        if should_restore:
+            for item in locked_order.items.select_related('product').all():
                 if item.product:
-                    stock_obj, _ = Stock.objects.get_or_create(
+                    stock_obj, _ = Stock.objects.select_for_update().get_or_create(
                         product=item.product,
                         defaults={'quantity': 0, 'reserved_quantity': 0, 'reorder_level': getattr(item.product, 'reorder_level', 5)}
                     )
-                    stock_obj.quantity = max(0, int(stock_obj.quantity or 0) + int(item.quantity or 0))
+                    prev_q = int(stock_obj.quantity or 0)
+                    stock_obj.quantity = max(0, prev_q + int(item.quantity or 0))
                     stock_obj.save(update_fields=['quantity'])
+                    record_stock_movement(
+                        item.product,
+                        'cancel_restore',
+                        prev_q,
+                        stock_obj.quantity,
+                        reference=locked_order.order_number,
+                        notes=f'Restored {item.quantity} unit(s) on cancellation ({reason or "Cancelled"})',
+                    )
                     restored_units += int(item.quantity or 0)
 
-        order.status = 'Cancelled'
+        locked_order.status = 'Cancelled'
         if reason:
-            order.cancellation_reason = reason
-        if not order.cancelled_at:
-            order.cancelled_at = timezone.now()
-        if not order.cancelled_by:
-            order.cancelled_by = actor_label
-        order.refund_status = refund_status or ('Pending' if not order.refund_status or order.refund_status == 'Not Applicable' else order.refund_status)
-        order.save()
+            locked_order.cancellation_reason = reason
+        if not locked_order.cancelled_at:
+            locked_order.cancelled_at = timezone.now()
+        if not locked_order.cancelled_by:
+            locked_order.cancelled_by = actor_label
+        locked_order.refund_status = refund_status or (
+            'Pending' if not locked_order.refund_status or locked_order.refund_status == 'Not Applicable' else locked_order.refund_status
+        )
+        if (locked_order.payment_status or '').lower() == 'paid':
+            locked_order.payment_status = 'Refunded'
+        else:
+            locked_order.payment_status = 'Cancelled'
+        locked_order.save()
+
+        for tx in locked_order.payment_transactions.all():
+            tx.status = 'Refunded' if tx.status == 'Paid' else 'Failed'
+            tx.notes = f'Order {locked_order.order_number} cancelled ({reason or "Cancelled"})'
+            tx.save(update_fields=['status', 'notes', 'updated_at'])
+
+        # Sync passed reference with persisted row values
+        order.status = locked_order.status
+        order.cancellation_reason = locked_order.cancellation_reason
+        order.cancelled_at = locked_order.cancelled_at
+        order.cancelled_by = locked_order.cancelled_by
+        order.refund_status = locked_order.refund_status
+
         if restored_units > 0:
             invalidate_catalog_cache()
+
     if not already_cancelled:
         try:
             if StoreSettings.get_solo().notify_order_cancellation:
                 create_admin_notification(
                     'order_cancelled',
-                    f'Order Cancelled: #{order.order_number}',
-                    f'Order #{order.order_number} cancelled by {actor_label}. Reason: {reason or "Not specified"}.',
+                    f'Order Cancelled: #{locked_order.order_number}',
+                    f'Order #{locked_order.order_number} cancelled by {actor_label}. Reason: {reason or "Not specified"}.',
                     target_path='/admin/orders',
-                    reference_id=order.order_number,
+                    reference_id=locked_order.order_number,
                 )
         except Exception:
             pass
@@ -2376,6 +2519,15 @@ def admin_order_update_status(request, pk):
                                 stk.save(update_fields=['quantity'])
                     invalidate_catalog_cache()
                 order.status = target_display
+                if target_display == 'Delivered' and (order.payment_status or '').lower() == 'pending':
+                    order.payment_status = 'Paid'
+                    order.payment_transactions.filter(status='Pending').update(status='Paid')
+
+    if 'payment_status' in payload and str(order.status).lower() != 'cancelled':
+        p_stat = str(payload['payment_status']).strip().title()
+        if p_stat in ('Paid', 'Pending', 'Failed', 'Refunded'):
+            order.payment_status = p_stat
+            order.payment_transactions.all().update(status=p_stat)
 
     if 'refund_status' in payload and str(order.status).lower() == 'cancelled':
         order.refund_status = str(payload['refund_status']).strip() or order.refund_status
@@ -3882,7 +4034,11 @@ def _decode_session_user_id(session_obj):
 @csrf_exempt
 @require_http_methods(["POST"])
 def customer_order_cancel(request, order_number):
-    """Allow an authenticated customer (or verified guest) to cancel eligible orders if enabled."""
+    """
+    Allow an authenticated customer (or verified guest) to cancel eligible orders
+    (Order Placed / Pending or Confirmed). Enforces mandatory reason, row-level lock,
+    and single idempotent stock restoration.
+    """
     store_cfg = StoreSettings.get_solo()
     if not store_cfg.allow_customer_cancellation:
         return JsonResponse({
@@ -3891,58 +4047,79 @@ def customer_order_cancel(request, order_number):
             'message': 'Order cancellation by customers is currently disabled in store settings.'
         }, status=403)
 
-    order = Order.objects.filter(order_number__iexact=order_number).prefetch_related('items', 'items__product').first()
-    if not order:
-        return JsonResponse({'status': 'error', 'message': f'Order #{order_number} not found.'}, status=404)
-
-    user = _get_authenticated_user(request)
-    is_owner = bool(user and user.is_authenticated and order.customer_id and order.customer_id == user.id)
-    if not is_owner:
-        try:
-            payload = json.loads(request.body.decode('utf-8')) if request.body else {}
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            payload = {}
-        phone = str(payload.get('phone') or request.GET.get('phone') or '').strip()
-        email = str(payload.get('email') or request.GET.get('email') or '').strip()
-        is_owner = bool(
-            (phone and phone in (order.shipping_address or '')) or
-            (email and order.customer and (order.customer.email or '').lower() == email.lower())
-        )
-    else:
-        try:
-            payload = json.loads(request.body.decode('utf-8')) if request.body else {}
-        except (json.JSONDecodeError, UnicodeDecodeError):
-            payload = {}
-
-    if not is_owner:
-        return JsonResponse({'status': 'error', 'code': 'FORBIDDEN', 'message': 'You are not authorized to cancel this order.'}, status=403)
-
-    curr = (order.status or '').strip().lower()
-    if curr == 'cancelled':
-        return JsonResponse({'status': 'error', 'message': 'This order is already cancelled.'}, status=400)
-    if curr in ['delivered', 'out for delivery', 'out_for_delivery']:
-        return JsonResponse({'status': 'error', 'message': f'Orders in "{order.status}" status cannot be cancelled by customer.'}, status=400)
+    try:
+        payload = json.loads(request.body.decode('utf-8')) if request.body else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON payload.'}, status=400)
 
     reason = str(payload.get('reason') or payload.get('cancellation_reason') or '').strip()
-    if store_cfg.require_cancellation_reason and not reason:
-        return JsonResponse({'status': 'error', 'message': 'A cancellation reason is required.'}, status=400)
+    if not reason or reason.lower() == 'other':
+        return JsonResponse({'status': 'error', 'message': 'Please select or enter a cancellation reason.'}, status=400)
 
-    actor = f'Customer ({user.first_name or user.username})' if user else 'Customer'
-    restored = _apply_order_cancellation(
-        order,
-        actor_label=actor,
-        reason=reason or 'Cancelled by customer',
-        restore_stock=store_cfg.restore_stock_on_cancellation,
-        refund_status='Pending'
-    )
+    user = _get_authenticated_user(request)
+    eligible_statuses = {
+        'pending',
+        'order placed',
+        'order_placed',
+        'confirmed',
+        'preparing',
+        'processing',
+        'ready for pickup',
+        'ready_for_pickup',
+        'shipped',
+        'dispatched',
+    }
+
+    with transaction.atomic():
+        order = (
+            Order.objects.select_for_update()
+            .filter(order_number__iexact=order_number)
+            .prefetch_related('items', 'items__product')
+            .first()
+        )
+        if not order:
+            return JsonResponse({'status': 'error', 'message': f'Order #{order_number} not found.'}, status=404)
+
+        is_owner = bool(user and user.is_authenticated and order.customer_id and order.customer_id == user.id)
+        if not is_owner:
+            phone = str(payload.get('phone') or request.GET.get('phone') or '').strip()
+            email = str(payload.get('email') or request.GET.get('email') or '').strip()
+            is_owner = bool(
+                (phone and phone in (order.shipping_address or '')) or
+                (email and order.customer and (order.customer.email or '').lower() == email.lower())
+            )
+
+        if not is_owner:
+            return JsonResponse({'status': 'error', 'code': 'FORBIDDEN', 'message': 'You are not authorized to cancel this order.'}, status=403)
+
+        curr = (order.status or '').strip().lower().replace('-', ' ')
+        if curr == 'cancelled':
+            return JsonResponse({'status': 'error', 'code': 'ALREADY_CANCELLED', 'message': 'This order has already been cancelled.'}, status=400)
+        if curr not in eligible_statuses:
+            return JsonResponse({
+                'status': 'error',
+                'code': 'CANCELLATION_NOT_ELIGIBLE',
+                'message': f'Orders with status "{order.status}" can no longer be cancelled.'
+            }, status=400)
+
+        actor = f'Customer ({user.first_name or user.username})' if user else 'Customer'
+        restored = _apply_order_cancellation(
+            order,
+            actor_label=actor,
+            reason=reason,
+            restore_stock=store_cfg.restore_stock_on_cancellation,
+            refund_status='Pending'
+        )
+
     log_admin_activity(
         None,
         'Order Cancelled',
         'Order',
         order.order_number,
-        f'Customer cancelled order {order.order_number} ({reason or "No reason"}). Stock restored: {restored} unit(s).'
+        f'Customer cancelled order {order.order_number} (Reason: {reason}). Stock restored: {restored} unit(s).'
     )
 
+    order.refresh_from_db()
     return JsonResponse({
         'status': 'success',
         'message': f'Order {order.order_number} has been cancelled.',
@@ -4751,6 +4928,595 @@ def admin_notifications_mark_read(request):
         'status': 'success',
         'unread_count': unread_count,
     })
+
+
+# ---------------------------------------------------------------------------
+#  Admin Reports & Analytics Endpoints (Database Aggregated)
+# ---------------------------------------------------------------------------
+
+def _resolve_report_range(request):
+    """Resolve date range bounds from preset ('today', 'last_7_days', 'this_month', 'last_month', 'custom', 'all')."""
+    from datetime import time as dt_time
+    preset = str(request.GET.get('preset') or 'this_month').strip().lower()
+    today = timezone.localdate()
+    start_d = None
+    end_d = None
+
+    if preset == 'today':
+        start_d = today
+        end_d = today
+    elif preset == 'last_7_days':
+        start_d = today - timedelta(days=6)
+        end_d = today
+    elif preset == 'this_month':
+        start_d = today.replace(day=1)
+        end_d = today
+    elif preset == 'last_month':
+        first_this = today.replace(day=1)
+        end_d = first_this - timedelta(days=1)
+        start_d = end_d.replace(day=1)
+    elif preset == 'custom':
+        raw_from = str(request.GET.get('date_from') or '').strip()
+        raw_to = str(request.GET.get('date_to') or '').strip()
+        try:
+            if raw_from:
+                start_d = datetime.strptime(raw_from, '%Y-%m-%d').date()
+            if raw_to:
+                end_d = datetime.strptime(raw_to, '%Y-%m-%d').date()
+        except ValueError:
+            return None, None, None, None, 'Invalid custom date format. Expected YYYY-MM-DD.'
+        if start_d and end_d and start_d > end_d:
+            return None, None, None, None, 'Start date cannot be later than end date.'
+    elif preset == 'all':
+        start_d = None
+        end_d = None
+    else:
+        preset = 'this_month'
+        start_d = today.replace(day=1)
+        end_d = today
+
+    tz = timezone.get_current_timezone()
+    start_dt = timezone.make_aware(datetime.combine(start_d, dt_time.min), tz) if start_d else None
+    end_dt = timezone.make_aware(datetime.combine(end_d, dt_time.max), tz) if end_d else None
+    return preset, start_dt, end_dt, (start_d, end_d), None
+
+
+def _build_excel_xml_workbook(sheets):
+    """Build multi-sheet Microsoft Excel XML (.xls) workbook using pure Python stdlib."""
+    from xml.sax.saxutils import escape
+    parts = [
+        '<?xml version="1.0" encoding="UTF-8"?>\n',
+        '<?mso-application progid="Excel.Sheet"?>\n',
+        '<Workbook xmlns="urn:schemas-microsoft-com:office:spreadsheet"\n',
+        ' xmlns:ss="urn:schemas-microsoft-com:office:spreadsheet">\n',
+        ' <Styles>\n',
+        '  <Style ss:ID="hdr"><Font ss:Bold="1" ss:Color="#FFFFFF"/><Interior ss:Color="#064E3B" ss:Pattern="Solid"/></Style>\n',
+        ' </Styles>\n',
+    ]
+    for sheet_name, headers, rows in sheets:
+        safe_name = escape(str(sheet_name)[:31])
+        parts.append(f' <Worksheet ss:Name="{safe_name}">\n  <Table>\n')
+        parts.append('   <Row>\n')
+        for h in headers:
+            parts.append(f'    <Cell ss:StyleID="hdr"><Data ss:Type="String">{escape(str(h))}</Data></Cell>\n')
+        parts.append('   </Row>\n')
+        for row in rows:
+            parts.append('   <Row>\n')
+            for val in row:
+                if isinstance(val, (int, float)) and not isinstance(val, bool):
+                    parts.append(f'    <Cell><Data ss:Type="Number">{val}</Data></Cell>\n')
+                else:
+                    parts.append(f'    <Cell><Data ss:Type="String">{escape(str(val if val is not None else ""))}</Data></Cell>\n')
+            parts.append('   </Row>\n')
+        parts.append('  </Table>\n </Worksheet>\n')
+    parts.append('</Workbook>')
+    return ''.join(parts)
+
+
+@require_http_methods(["GET"])
+def admin_reports_summary(request):
+    """
+    Comprehensive database-backed Reports & Analytics endpoint.
+    Computes server-side aggregations across Orders, OrderItems, Products,
+    Stock, StockMovements, Customers, and PaymentTransactions without duplicate counting.
+    """
+    admin = _get_admin_user(request)
+    if not admin:
+        return JsonResponse({'status': 'error', 'code': 'ACCESS_DENIED', 'message': 'Admin authentication required.'}, status=401)
+
+    preset, start_dt, end_dt, (start_d, end_d), err = _resolve_report_range(request)
+    if err:
+        return JsonResponse({'status': 'error', 'message': err}, status=400)
+
+    def _filter_dt(qs, field='created_at'):
+        if start_dt:
+            qs = qs.filter(**{f'{field}__gte': start_dt})
+        if end_dt:
+            qs = qs.filter(**{f'{field}__lte': end_dt})
+        return qs
+
+    dec_zero = Value(Decimal('0.00'), output_field=DecimalField(max_digits=12, decimal_places=2))
+
+    # Base filtered querysets
+    orders_qs = _filter_dt(Order.objects.all(), 'created_at')
+    tx_qs = _filter_dt(PaymentTransaction.objects.select_related('order', 'customer').all(), 'created_at')
+    movements_qs = _filter_dt(StockMovement.objects.select_related('product', 'product__category', 'recorded_by').all(), 'created_at')
+
+    # Exclude cancelled orders from actual paid & pending revenue calculations
+    paid_tx_qs = tx_qs.filter(status='Paid').exclude(order__status__iexact='cancelled')
+    pending_tx_qs = tx_qs.filter(status='Pending').exclude(order__status__iexact='cancelled')
+    refunded_tx_qs = tx_qs.filter(status='Refunded')
+
+    paid_revenue = float(paid_tx_qs.aggregate(total=Coalesce(Sum('amount'), dec_zero))['total'] or 0)
+    pending_payments_total = float(pending_tx_qs.aggregate(total=Coalesce(Sum('amount'), dec_zero))['total'] or 0)
+    pending_payments_count = pending_tx_qs.count()
+    refunded_total = float(refunded_tx_qs.aggregate(total=Coalesce(Sum('amount'), dec_zero))['total'] or 0)
+
+    total_orders = orders_qs.count()
+    cancelled_orders_qs = orders_qs.filter(status__iexact='cancelled')
+    cancelled_orders_count = cancelled_orders_qs.count()
+    completed_orders_count = orders_qs.filter(Q(status__iexact='delivered') | Q(status__iexact='completed')).count()
+    active_orders_qs = orders_qs.exclude(status__iexact='cancelled')
+    active_orders_count = active_orders_qs.count()
+
+    # OrderItems aggregated directly on active (non-cancelled) orders to prevent join duplication
+    active_items_qs = OrderItem.objects.filter(order__in=active_orders_qs)
+    total_products_sold = int(active_items_qs.aggregate(qty=Coalesce(Sum('quantity'), 0))['qty'] or 0)
+
+    customer_base_qs = User.objects.filter(is_staff=False, is_superuser=False).select_related('profile')
+    total_customers = customer_base_qs.count()
+    new_customers_in_range = _filter_dt(customer_base_qs, 'date_joined').count()
+
+    paid_orders_count = paid_tx_qs.values('order_id').distinct().count()
+    avg_order_value = round(paid_revenue / paid_orders_count, 2) if paid_orders_count > 0 else 0.0
+
+    # --- 2. Sales Reports (Daily / Weekly / Monthly Revenue) ---
+    def _serialize_series(qs, trunc_fn, fmt):
+        rows = (
+            qs.annotate(period=trunc_fn('created_at'))
+            .values('period')
+            .annotate(
+                revenue=Coalesce(Sum('amount'), dec_zero),
+                orders=Count('order_id', distinct=True)
+            )
+            .order_by('period')
+        )
+        out = []
+        for r in rows:
+            p = r['period']
+            label = p.strftime(fmt) if hasattr(p, 'strftime') else str(p or '')
+            out.append({
+                'period': label,
+                'revenue': round(float(r['revenue'] or 0), 2),
+                'orders': int(r['orders'] or 0),
+            })
+        return out
+
+    daily_revenue = _serialize_series(paid_tx_qs, TruncDate, '%d %b %Y')
+    weekly_revenue = _serialize_series(paid_tx_qs, TruncWeek, 'Wk %d %b')
+    monthly_revenue = _serialize_series(paid_tx_qs, TruncMonth, '%b %Y')
+
+    # --- 3. Order Reports ---
+    orders_by_status = [
+        {
+            'status': row['status'] or 'Pending',
+            'count': int(row['count'] or 0),
+            'amount': round(float(row['amount'] or 0), 2),
+        }
+        for row in (
+            orders_qs.values('status')
+            .annotate(count=Count('id'), amount=Coalesce(Sum('total_amount'), dec_zero))
+            .order_by('-count')
+        )
+    ]
+
+    cancellation_reasons = [
+        {
+            'reason': row['cancellation_reason'] or 'No reason specified',
+            'count': int(row['count'] or 0),
+            'amount': round(float(row['amount'] or 0), 2),
+        }
+        for row in (
+            cancelled_orders_qs.values('cancellation_reason')
+            .annotate(count=Count('id'), amount=Coalesce(Sum('total_amount'), dec_zero))
+            .order_by('-count')
+        )
+    ]
+
+    cancelled_records = [
+        {
+            'order_number': o.order_number,
+            'customer_name': o.to_dict().get('customer_name'),
+            'total_amount': float(o.total_amount or 0),
+            'cancellation_reason': o.cancellation_reason or 'Not specified',
+            'cancelled_at': timezone.localtime(o.cancelled_at).strftime('%d %b %Y, %I:%M %p') if o.cancelled_at else '',
+            'refund_status': o.refund_status or 'Pending',
+        }
+        for o in cancelled_orders_qs.select_related('customer').order_by('-cancelled_at', '-created_at')[:50]
+    ]
+
+    order_trends = [
+        {
+            'period': r['period'].strftime('%d %b %Y') if hasattr(r['period'], 'strftime') else str(r['period']),
+            'total_orders': int(r['total'] or 0),
+            'completed_orders': int(r['completed'] or 0),
+            'cancelled_orders': int(r['cancelled'] or 0),
+        }
+        for r in (
+            orders_qs.annotate(period=TruncDate('created_at'))
+            .values('period')
+            .annotate(
+                total=Count('id'),
+                completed=Count('id', filter=Q(status__iexact='delivered') | Q(status__iexact='completed')),
+                cancelled=Count('id', filter=Q(status__iexact='cancelled')),
+            )
+            .order_by('period')
+        )
+    ]
+
+    # --- 4. Product & Category Performance ---
+    prod_agg_rows = (
+        active_items_qs.filter(product_id__isnull=False)
+        .values('product_id')
+        .annotate(
+            units_sold=Coalesce(Sum('quantity'), 0),
+            revenue=Coalesce(Sum('subtotal'), dec_zero),
+        )
+    )
+    prod_sales_map = {
+        row['product_id']: {
+            'units_sold': int(row['units_sold'] or 0),
+            'revenue': round(float(row['revenue'] or 0), 2),
+        }
+        for row in prod_agg_rows
+    }
+
+    all_products = list(Product.objects.select_related('category').prefetch_related('stocks').order_by('name'))
+    product_wise = []
+    cat_agg = {}
+    total_cat_rev = 0.0
+
+    current_stock_rows = []
+    low_stock_rows = []
+    out_of_stock_rows = []
+
+    for prod in all_products:
+        stk = prod.stock
+        qty = int(getattr(stk, 'quantity', 25) if stk is not None else 25)
+        reserved = int(getattr(stk, 'reserved_quantity', 0) if stk is not None else 0)
+        reorder = int(getattr(stk, 'reorder_level', getattr(prod, 'reorder_level', 5)) if stk is not None else getattr(prod, 'reorder_level', 5))
+        cat_name = prod.category.name if prod.category else 'Uncategorized'
+        sales = prod_sales_map.get(prod.id, {'units_sold': 0, 'revenue': 0.0})
+
+        if qty <= 0:
+            stk_status = 'Out of Stock'
+        elif qty <= reorder:
+            stk_status = 'Low Stock'
+        else:
+            stk_status = 'In Stock'
+
+        stock_entry = {
+            'id': prod.id,
+            'name': prod.name,
+            'category': cat_name,
+            'quantity': qty,
+            'reserved_quantity': reserved,
+            'reorder_level': reorder,
+            'stock_status': stk_status,
+        }
+        current_stock_rows.append(stock_entry)
+        if stk_status == 'Out of Stock':
+            out_of_stock_rows.append(stock_entry)
+        elif stk_status == 'Low Stock':
+            low_stock_rows.append(stock_entry)
+
+        product_wise.append({
+            'id': prod.id,
+            'name': prod.name,
+            'category': cat_name,
+            'price': float(prod.price or 0),
+            'units_sold': sales['units_sold'],
+            'revenue': sales['revenue'],
+            'current_stock': qty,
+            'stock_status': stk_status,
+        })
+
+        if cat_name not in cat_agg:
+            cat_agg[cat_name] = {'category': cat_name, 'products_count': 0, 'units_sold': 0, 'revenue': 0.0}
+        cat_agg[cat_name]['products_count'] += 1
+        cat_agg[cat_name]['units_sold'] += sales['units_sold']
+        cat_agg[cat_name]['revenue'] = round(cat_agg[cat_name]['revenue'] + sales['revenue'], 2)
+        total_cat_rev += sales['revenue']
+
+    best_selling = sorted(
+        [p for p in product_wise if p['units_sold'] > 0],
+        key=lambda x: (-x['units_sold'], -x['revenue'])
+    )[:15]
+    least_selling = sorted(
+        product_wise,
+        key=lambda x: (x['units_sold'], x['revenue'], x['name'])
+    )[:15]
+    category_wise = []
+    for c in sorted(cat_agg.values(), key=lambda x: (-x['revenue'], -x['units_sold'])):
+        share = round((c['revenue'] / total_cat_rev * 100), 1) if total_cat_rev > 0 else 0.0
+        category_wise.append({**c, 'share_pct': share})
+
+    # --- 5. Inventory Movements, Restocks & Damaged/Dead ---
+    movements_list = [m.to_dict() for m in movements_qs.order_by('-created_at')[:150]]
+    damaged_dead_records = [m for m in movements_list if m['movement_type'] in ('damaged', 'dead')]
+    restocking_history = [m for m in movements_list if m['movement_type'] == 'restock']
+
+    # --- 6. Customer Reports ---
+    cust_order_range_map = {
+        r['customer_id']: r
+        for r in (
+            orders_qs.filter(customer_id__isnull=False)
+            .values('customer_id')
+            .annotate(
+                orders_count=Count('id'),
+                completed_count=Count('id', filter=Q(status__iexact='delivered') | Q(status__iexact='completed')),
+                cancelled_count=Count('id', filter=Q(status__iexact='cancelled')),
+                last_order=Max('created_at'),
+            )
+        )
+    }
+    cust_spend_map = {
+        r['customer_id']: round(float(r['spent'] or 0), 2)
+        for r in (
+            paid_tx_qs.filter(customer_id__isnull=False)
+            .values('customer_id')
+            .annotate(spent=Coalesce(Sum('amount'), dec_zero))
+        )
+    }
+    lifetime_cust_orders = {
+        r['customer_id']: int(r['cnt'] or 0)
+        for r in (
+            Order.objects.filter(customer_id__isnull=False)
+            .exclude(status__iexact='cancelled')
+            .values('customer_id')
+            .annotate(cnt=Count('id'))
+        )
+    }
+
+    returning_customers_count = sum(1 for c in customer_base_qs if lifetime_cust_orders.get(c.id, 0) >= 2)
+    customer_stats = []
+    for cust in customer_base_qs:
+        prof = getattr(cust, 'profile', None)
+        phone = prof.phone_number if prof else ''
+        r_info = cust_order_range_map.get(cust.id, {})
+        ord_cnt = int(r_info.get('orders_count') or 0)
+        spent = cust_spend_map.get(cust.id, 0.0)
+        last_ord = r_info.get('last_order')
+        customer_stats.append({
+            'id': cust.id,
+            'name': f'{cust.first_name} {cust.last_name}'.strip() or cust.username,
+            'email': cust.email or '—',
+            'phone': phone or '—',
+            'status': 'Blocked' if _is_user_blocked(cust) else 'Active',
+            'date_joined': timezone.localtime(cust.date_joined).strftime('%d %b %Y') if cust.date_joined else '—',
+            'orders_count': ord_cnt,
+            'lifetime_orders': lifetime_cust_orders.get(cust.id, 0),
+            'completed_count': int(r_info.get('completed_count') or 0),
+            'cancelled_count': int(r_info.get('cancelled_count') or 0),
+            'total_spent': spent,
+            'last_order_date': timezone.localtime(last_ord).strftime('%d %b %Y, %I:%M %p') if last_ord else 'No orders in range',
+        })
+
+    most_active_customers = sorted(
+        [c for c in customer_stats if c['orders_count'] > 0],
+        key=lambda x: (-x['orders_count'], -x['total_spent'])
+    )[:15]
+    customer_stats_sorted = sorted(customer_stats, key=lambda x: (-x['total_spent'], -x['orders_count'], -x['id']))
+
+    # --- 7. Payment Reports ---
+    method_rows = (
+        tx_qs.values('payment_method')
+        .annotate(
+            count=Count('id'),
+            total_amount=Coalesce(Sum('amount'), dec_zero),
+            paid_amount=Coalesce(Sum('amount', filter=Q(status='Paid') & ~Q(order__status__iexact='cancelled')), dec_zero),
+            pending_amount=Coalesce(Sum('amount', filter=Q(status='Pending') & ~Q(order__status__iexact='cancelled')), dec_zero),
+        )
+        .order_by('-paid_amount', '-count')
+    )
+    payment_method_breakdown = [
+        {
+            'payment_method': r['payment_method'] or 'Online',
+            'count': int(r['count'] or 0),
+            'total_amount': round(float(r['total_amount'] or 0), 2),
+            'paid_amount': round(float(r['paid_amount'] or 0), 2),
+            'pending_amount': round(float(r['pending_amount'] or 0), 2),
+        }
+        for r in method_rows
+    ]
+    transactions_list = [t.to_dict() for t in tx_qs.order_by('-created_at')[:150]]
+
+    # --- 8. Export (Excel .xls multi-sheet OR CSV) ---
+    export_fmt = str(request.GET.get('export') or '').strip().lower()
+    if export_fmt == 'excel':
+        sheets = [
+            ('Overview', ['Metric', 'Value'], [
+                ['Total Paid Revenue (INR)', round(paid_revenue, 2)],
+                ['Total Orders', total_orders],
+                ['Total Customers', total_customers],
+                ['Total Products Sold', total_products_sold],
+                ['Cancelled Orders', cancelled_orders_count],
+                ['Pending Payments (INR)', round(pending_payments_total, 2)],
+                ['Average Order Value (INR)', avg_order_value],
+                ['Refunded Amount (INR)', round(refunded_total, 2)],
+            ]),
+            ('Sales Daily', ['Date', 'Paid Revenue (INR)', 'Orders'], [
+                [r['period'], r['revenue'], r['orders']] for r in daily_revenue
+            ]),
+            ('Order Status', ['Status', 'Order Count', 'Order Value (INR)'], [
+                [r['status'], r['count'], r['amount']] for r in orders_by_status
+            ]),
+            ('Product Performance', ['ID', 'Product', 'Category', 'Units Sold', 'Revenue (INR)', 'Current Stock'], [
+                [p['id'], p['name'], p['category'], p['units_sold'], p['revenue'], p['current_stock']] for p in product_wise
+            ]),
+            ('Inventory Movements', ['Date & Time', 'Product', 'Type', 'Change', 'New Qty', 'Reference', 'Notes'], [
+                [m['created_at'], m['product_name'], m['movement_label'], m['quantity_change'], m['new_quantity'], m['reference'], m['notes']]
+                for m in movements_list
+            ]),
+            ('Customers', ['ID', 'Name', 'Email', 'Phone', 'Status', 'Orders (Range)', 'Lifetime Orders', 'Paid Spent (INR)'], [
+                [c['id'], c['name'], c['email'], c['phone'], c['status'], c['orders_count'], c['lifetime_orders'], c['total_spent']]
+                for c in customer_stats_sorted
+            ]),
+            ('Payments', ['Transaction ID', 'Order Number', 'Customer', 'Method', 'Status', 'Amount (INR)', 'Date & Time'], [
+                [t['transaction_id'], t['order_number'], t['customer_name'], t['payment_method'], t['status'], t['amount'], t['created_at']]
+                for t in transactions_list
+            ]),
+        ]
+        xml_content = _build_excel_xml_workbook(sheets)
+        resp = HttpResponse(xml_content, content_type='application/vnd.ms-excel; charset=utf-8')
+        resp['Content-Disposition'] = 'attachment; filename="itmu_ehaat_reports.xls"'
+        return resp
+
+    if export_fmt == 'csv':
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(['Metric / Section', 'Detail', 'Count / Qty', 'Amount (INR)'])
+        writer.writerow(['Overview', 'Total Paid Revenue', total_orders, round(paid_revenue, 2)])
+        writer.writerow(['Overview', 'Pending Payments', pending_payments_count, round(pending_payments_total, 2)])
+        writer.writerow(['Overview', 'Cancelled Orders', cancelled_orders_count, round(refunded_total, 2)])
+        for p in product_wise:
+            writer.writerow(['Product Sales', f"{p['name']} ({p['category']})", p['units_sold'], p['revenue']])
+        resp = HttpResponse(buf.getvalue(), content_type='text/csv; charset=utf-8')
+        resp['Content-Disposition'] = 'attachment; filename="itmu_ehaat_reports.csv"'
+        return resp
+
+    return JsonResponse({
+        'status': 'success',
+        'filters': {
+            'preset': preset,
+            'date_from': start_d.isoformat() if start_d else '',
+            'date_to': end_d.isoformat() if end_d else '',
+        },
+        'overview': {
+            'total_revenue': round(paid_revenue, 2),
+            'total_orders': total_orders,
+            'total_customers': total_customers,
+            'total_products_sold': total_products_sold,
+            'cancelled_orders': cancelled_orders_count,
+            'pending_payments': round(pending_payments_total, 2),
+            'pending_payments_count': pending_payments_count,
+        },
+        'sales': {
+            'paid_amount': round(paid_revenue, 2),
+            'pending_amount': round(pending_payments_total, 2),
+            'refunded_amount': round(refunded_total, 2),
+            'daily_revenue': daily_revenue,
+            'weekly_revenue': weekly_revenue,
+            'monthly_revenue': monthly_revenue,
+        },
+        'orders': {
+            'total_orders': total_orders,
+            'active_orders': active_orders_count,
+            'completed_orders': completed_orders_count,
+            'cancelled_orders': cancelled_orders_count,
+            'average_order_value': avg_order_value,
+            'orders_by_status': orders_by_status,
+            'cancellation_reasons': cancellation_reasons,
+            'cancelled_records': cancelled_records,
+            'order_trends': order_trends,
+        },
+        'products': {
+            'best_selling': best_selling,
+            'least_selling': least_selling,
+            'product_wise': sorted(product_wise, key=lambda x: (-x['revenue'], -x['units_sold'])),
+            'category_wise': category_wise,
+        },
+        'inventory': {
+            'current_stock': current_stock_rows,
+            'low_stock_products': low_stock_rows,
+            'out_of_stock_products': out_of_stock_rows,
+            'stock_movements': movements_list,
+            'damaged_dead_records': damaged_dead_records,
+            'restocking_history': restocking_history,
+        },
+        'customers': {
+            'total_registered': total_customers,
+            'new_customers': new_customers_in_range,
+            'returning_customers': returning_customers_count,
+            'most_active': most_active_customers,
+            'customer_stats': customer_stats_sorted,
+        },
+        'payments': {
+            'paid_amount': round(paid_revenue, 2),
+            'pending_amount': round(pending_payments_total, 2),
+            'refunded_amount': round(refunded_total, 2),
+            'method_breakdown': payment_method_breakdown,
+            'transactions': transactions_list,
+        },
+    })
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def admin_record_stock_loss(request):
+    """Record damaged or dead plant stock adjustments and audit trail."""
+    admin = _get_admin_user(request)
+    if not admin:
+        return JsonResponse({'status': 'error', 'code': 'ACCESS_DENIED', 'message': 'Admin authentication required.'}, status=401)
+
+    try:
+        payload = json.loads(request.body.decode('utf-8')) if request.body else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON payload.'}, status=400)
+
+    prod_id = payload.get('product_id')
+    loss_type = str(payload.get('movement_type') or 'damaged').strip().lower()
+    notes = str(payload.get('notes') or '').strip()
+    try:
+        qty_lost = int(payload.get('quantity') or 0)
+    except (ValueError, TypeError):
+        qty_lost = 0
+
+    if loss_type not in ('damaged', 'dead'):
+        return JsonResponse({'status': 'error', 'message': 'Loss type must be damaged or dead.'}, status=400)
+    if qty_lost <= 0:
+        return JsonResponse({'status': 'error', 'message': 'Quantity must be greater than zero.'}, status=400)
+    if not notes:
+        return JsonResponse({'status': 'error', 'message': 'Please enter notes explaining the plant loss.'}, status=400)
+
+    product = Product.objects.filter(pk=prod_id).first() if prod_id else None
+    if not product:
+        return JsonResponse({'status': 'error', 'message': 'Product not found.'}, status=404)
+
+    with transaction.atomic():
+        stock_obj, _ = Stock.objects.select_for_update().get_or_create(
+            product=product,
+            defaults={'quantity': 0, 'reserved_quantity': 0, 'reorder_level': getattr(product, 'reorder_level', 5)}
+        )
+        prev_q = int(stock_obj.quantity or 0)
+        new_q = max(0, prev_q - qty_lost)
+        stock_obj.quantity = new_q
+        stock_obj.save(update_fields=['quantity'])
+        mv = StockMovement.objects.create(
+            product=product,
+            movement_type=loss_type,
+            quantity_change=-(min(prev_q, qty_lost) if prev_q > 0 else qty_lost),
+            previous_quantity=prev_q,
+            new_quantity=new_q,
+            reference=f'{loss_type.title()} Plant Write-off',
+            notes=notes,
+            recorded_by=admin,
+        )
+        invalidate_catalog_cache()
+
+    log_admin_activity(
+        admin,
+        'Stock Updated',
+        'Product',
+        f'Product #{product.id}',
+        f'Recorded {qty_lost} {loss_type} plant(s) for "{product.name}" ({notes}).'
+    )
+
+    return JsonResponse({
+        'status': 'success',
+        'message': f'Recorded {qty_lost} {loss_type} plant unit(s) for "{product.name}".',
+        'movement': mv.to_dict(),
+    }, status=201)
 
 
 
