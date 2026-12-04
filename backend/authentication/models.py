@@ -413,6 +413,10 @@ class UserProfile(models.Model):
     city = models.CharField(max_length=100, blank=True, null=True)
     state = models.CharField(max_length=100, blank=True, null=True)
     pincode = models.CharField(max_length=20, blank=True, null=True)
+    is_blocked = models.BooleanField(default=False, db_index=True)
+    block_reason = models.TextField(blank=True, default='')
+    blocked_at = models.DateTimeField(blank=True, null=True)
+    token_valid_after = models.DateTimeField(blank=True, null=True)
 
     objects = models.Manager()
 
@@ -459,6 +463,10 @@ class Order(models.Model):
     city = models.CharField(max_length=100, blank=True, null=True)
     state = models.CharField(max_length=100, blank=True, null=True)
     pincode = models.CharField(max_length=20, blank=True, null=True)
+    cancellation_reason = models.TextField(blank=True, null=True)
+    cancelled_at = models.DateTimeField(blank=True, null=True)
+    cancelled_by = models.CharField(max_length=100, blank=True, null=True)
+    refund_status = models.CharField(max_length=40, default='Not Applicable')
     created_at = models.DateTimeField(auto_now_add=True)
 
     objects = models.Manager()
@@ -618,6 +626,10 @@ class Order(models.Model):
             'estimated_delivery': '',
             'estimatedDelivery': '',
             'notes': '',
+            'cancellation_reason': getattr(self, 'cancellation_reason', '') or '',
+            'cancelled_at': self.cancelled_at.strftime('%d %b %Y, %I:%M %p') if getattr(self, 'cancelled_at', None) else '',
+            'cancelled_by': getattr(self, 'cancelled_by', '') or '',
+            'refund_status': getattr(self, 'refund_status', 'Not Applicable') or 'Not Applicable',
             'created_at': created_at_iso,
             'createdAt': created_at_iso,
             'formatted_date': formatted_dt,
@@ -871,6 +883,202 @@ class CartItem(models.Model):
 
 # Compatibility alias for cartItem
 cartItem = CartItem
+
+
+DEFAULT_ALLOWED_STATUS_TRANSITIONS = {
+    'Pending': ['Confirmed', 'Processing', 'Dispatched', 'Cancelled'],
+    'Confirmed': ['Processing', 'Dispatched', 'Cancelled'],
+    'Processing': ['Dispatched', 'Out for Delivery', 'Cancelled'],
+    'Dispatched': ['Out for Delivery', 'Delivered', 'Cancelled'],
+    'Out for Delivery': ['Delivered', 'Cancelled'],
+    'Delivered': [],
+    'Cancelled': [],
+}
+
+
+def default_status_transitions():
+    return {k: list(v) for k, v in DEFAULT_ALLOWED_STATUS_TRANSITIONS.items()}
+
+
+class StoreSettings(models.Model):
+    """Singleton store configuration persisted in the database."""
+    id = models.PositiveSmallIntegerField(primary_key=True, default=1, editable=False)
+
+    # Card 1: General & Store Information
+    store_name = models.CharField(max_length=150, default='ITM E-Haat')
+    store_email = models.EmailField(default='support@itm-ehaat.in')
+    contact_number = models.CharField(max_length=30, blank=True, default='+91 751 2440056')
+    business_address = models.TextField(
+        blank=True,
+        default='ITM University Campus, Turari, Gwalior, Madhya Pradesh 474001'
+    )
+    store_description = models.TextField(
+        blank=True,
+        default='Your trusted campus destination for indoor plants, flowering varieties, and eco-friendly gardening essentials.'
+    )
+
+    # Card 5: Order Configuration
+    allow_customer_cancellation = models.BooleanField(default=True)
+    allow_admin_cancellation = models.BooleanField(default=True)
+    require_cancellation_reason = models.BooleanField(default=True)
+    allowed_status_transitions = models.JSONField(default=default_status_transitions)
+
+    # Card 6: Inventory Configuration
+    low_stock_threshold = models.PositiveIntegerField(default=5)
+    enable_low_stock_notifications = models.BooleanField(default=True)
+    enable_out_of_stock_notifications = models.BooleanField(default=True)
+    prevent_negative_stock = models.BooleanField(default=True)
+    stock_deduction_rule = models.CharField(max_length=40, default='on_order_placement')
+    restore_stock_on_cancellation = models.BooleanField(default=True)
+
+    # Card 7: Notification Preferences
+    notify_new_order = models.BooleanField(default=True)
+    notify_low_stock = models.BooleanField(default=True)
+    notify_out_of_stock = models.BooleanField(default=True)
+    notify_customer_registration = models.BooleanField(default=True)
+    notify_order_cancellation = models.BooleanField(default=True)
+    notify_security_alerts = models.BooleanField(default=True)
+
+    updated_at = models.DateTimeField(auto_now=True)
+    updated_by = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='updated_store_settings'
+    )
+
+    objects = models.Manager()
+
+    class Meta:
+        verbose_name = 'Store Settings'
+        verbose_name_plural = 'Store Settings'
+
+    @classmethod
+    def get_solo(cls):
+        obj, _ = cls.objects.get_or_create(pk=1)
+        return obj
+
+    def to_dict(self):
+        from django.utils import timezone
+        upd = getattr(self, 'updated_at', None)
+        upd_str = timezone.localtime(upd).strftime('%d %b %Y, %I:%M %p') if upd else ''
+        return {
+            'store_name': self.store_name,
+            'store_email': self.store_email,
+            'contact_number': self.contact_number,
+            'business_address': self.business_address,
+            'store_description': self.store_description,
+            'allow_customer_cancellation': self.allow_customer_cancellation,
+            'allow_admin_cancellation': self.allow_admin_cancellation,
+            'require_cancellation_reason': self.require_cancellation_reason,
+            'allowed_status_transitions': self.allowed_status_transitions or default_status_transitions(),
+            'low_stock_threshold': self.low_stock_threshold,
+            'enable_low_stock_notifications': self.enable_low_stock_notifications,
+            'enable_out_of_stock_notifications': self.enable_out_of_stock_notifications,
+            'prevent_negative_stock': self.prevent_negative_stock,
+            'stock_deduction_rule': self.stock_deduction_rule,
+            'restore_stock_on_cancellation': self.restore_stock_on_cancellation,
+            'notify_new_order': self.notify_new_order,
+            'notify_low_stock': self.notify_low_stock,
+            'notify_out_of_stock': self.notify_out_of_stock,
+            'notify_customer_registration': self.notify_customer_registration,
+            'notify_order_cancellation': self.notify_order_cancellation,
+            'notify_security_alerts': self.notify_security_alerts,
+            'updated_at': upd_str,
+            'updated_by': (
+                self.updated_by.get_full_name() or self.updated_by.username
+            ) if self.updated_by else 'System',
+        }
+
+
+class AdminActivityLog(models.Model):
+    """Immutable audit log of sensitive administrative actions."""
+    id = models.BigAutoField(primary_key=True)
+    admin_user = models.ForeignKey(
+        settings.AUTH_USER_MODEL,
+        on_delete=models.SET_NULL,
+        null=True,
+        blank=True,
+        related_name='admin_activity_logs'
+    )
+    admin_name = models.CharField(max_length=150, default='System')
+    action = models.CharField(max_length=80, db_index=True)
+    target_type = models.CharField(max_length=40, blank=True, default='')
+    target_identifier = models.CharField(max_length=120, blank=True, default='')
+    details = models.TextField(blank=True, default='')
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    objects = models.Manager()
+
+    class Meta:
+        verbose_name = 'Admin Activity Log'
+        verbose_name_plural = 'Admin Activity Logs'
+        ordering = ['-created_at']
+
+    def to_dict(self):
+        from django.utils import timezone
+        dt = timezone.localtime(self.created_at) if self.created_at else None
+        return {
+            'id': self.id,
+            'admin_id': self.admin_user_id,
+            'admin_name': self.admin_name,
+            'action': self.action,
+            'target_type': self.target_type,
+            'target_identifier': self.target_identifier,
+            'details': self.details,
+            'created_at': dt.strftime('%d %b %Y, %I:%M %p') if dt else '',
+            'created_at_iso': dt.isoformat() if dt else '',
+        }
+
+
+class AdminNotification(models.Model):
+    """Real-time notification items surfaced in the admin header bell bar."""
+    id = models.BigAutoField(primary_key=True)
+    category = models.CharField(max_length=40, default='new_order', db_index=True)
+    title = models.CharField(max_length=150)
+    message = models.TextField()
+    target_path = models.CharField(max_length=150, blank=True, default='/admin/orders')
+    reference_id = models.CharField(max_length=100, blank=True, default='')
+    is_read = models.BooleanField(default=False, db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True, db_index=True)
+
+    objects = models.Manager()
+
+    class Meta:
+        verbose_name = 'Admin Notification'
+        verbose_name_plural = 'Admin Notifications'
+        ordering = ['-created_at']
+
+    def to_dict(self):
+        from django.utils import timezone
+        now = timezone.now()
+        dt = timezone.localtime(self.created_at) if self.created_at else None
+        time_ago = 'Just now'
+        if self.created_at:
+            diff_sec = max(0, int((now - self.created_at).total_seconds()))
+            if diff_sec < 60:
+                time_ago = 'Just now'
+            elif diff_sec < 3600:
+                mins = diff_sec // 60
+                time_ago = f'{mins} min ago'
+            elif diff_sec < 86400:
+                hrs = diff_sec // 3600
+                time_ago = f'{hrs} hr{"s" if hrs > 1 else ""} ago'
+            else:
+                time_ago = dt.strftime('%d %b, %I:%M %p') if dt else ''
+        return {
+            'id': self.id,
+            'category': self.category,
+            'title': self.title,
+            'message': self.message,
+            'target_path': self.target_path or '/admin/orders',
+            'reference_id': self.reference_id or '',
+            'is_read': self.is_read,
+            'time_ago': time_ago,
+            'created_at': dt.strftime('%d %b %Y, %I:%M %p') if dt else '',
+            'created_at_iso': dt.isoformat() if dt else '',
+        }
 
 
 from django.db.models.signals import post_save

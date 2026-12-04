@@ -27,6 +27,7 @@ urlpatterns = [
     # Customer orders
     path('orders/', views.create_order, name='create_order'),
     path('orders/<str:order_number>/', views.customer_order_detail, name='customer_order_detail'),
+    path('orders/<str:order_number>/cancel/', views.customer_order_cancel, name='customer_order_cancel'),
 
     # Authentication endpoints
     path('auth/register/', views.register_user, name='register_user'),
@@ -52,6 +53,22 @@ urlpatterns = [
     path('admin/customers/<int:pk>/delete/', views.admin_customer_delete, name='admin_customer_delete'),
     path('admin/customers/<int:pk>/toggle-status/', views.admin_customer_toggle_status, name='admin_customer_toggle_status'),
     path('admin/customers/create/', views.admin_customer_create, name='admin_customer_create'),
+
+    # Admin Settings, Security & Audit Logs
+    path('admin/settings/', views.admin_settings_config, name='admin_settings_config'),
+    path('admin/settings/profile/', views.admin_settings_profile, name='admin_settings_profile'),
+    path('admin/settings/change-password/', views.admin_settings_change_password, name='admin_settings_change_password'),
+    path('admin/settings/sessions/', views.admin_settings_sessions, name='admin_settings_sessions'),
+    path('admin/settings/sessions/logout-others/', views.admin_settings_logout_other_sessions, name='admin_settings_logout_other_sessions'),
+    path('admin/settings/customers/lookup/', views.admin_settings_customer_lookup, name='admin_settings_customer_lookup'),
+    path('admin/settings/customers/<int:pk>/block/', views.admin_settings_customer_block, name='admin_settings_customer_block'),
+    path('admin/settings/orders/lookup/', views.admin_settings_order_lookup, name='admin_settings_order_lookup'),
+    path('admin/settings/orders/<str:pk>/cancel/', views.admin_settings_order_cancel, name='admin_settings_order_cancel'),
+    path('admin/settings/orders/<str:pk>/refund-status/', views.admin_settings_order_refund, name='admin_settings_order_refund'),
+    path('admin/settings/activity-logs/', views.admin_settings_activity_logs, name='admin_settings_activity_logs'),
+    path('admin/settings/system-info/', views.admin_settings_system_info, name='admin_settings_system_info'),
+    path('admin/notifications/', views.admin_notifications_list, name='admin_notifications_list'),
+    path('admin/notifications/mark-read/', views.admin_notifications_mark_read, name='admin_notifications_mark_read'),
 
     # Backward-compatible OTP endpoints (deprecated)
     path('auth/send-otp/', views.send_otp, name='send_otp'),

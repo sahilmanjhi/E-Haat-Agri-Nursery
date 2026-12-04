@@ -9,7 +9,6 @@ import {
   BarChart3,
   Settings,
   LogOut,
-  Bell,
   Search,
   ChevronDown,
   ChevronLeft,
@@ -35,6 +34,7 @@ import {
 } from 'lucide-react';
 import { adminVerifySession, fetchAdminDashboardStats, adminLogout } from '../services/api';
 import AdminGlobalSearch from '../components/AdminGlobalSearch';
+import AdminNotificationBell from '../components/AdminNotificationBell';
 
 /**
  * Returns a local-time-aware greeting for the Admin Dashboard welcome banner.
@@ -595,48 +595,22 @@ export default function AdminDashboard({ onLogout, onNavigate }) {
 
           <div className="itmu-topbar-right">
             {/* Notification Bell with Badge */}
-            <div className="itmu-dropdown-rel">
-              <button
-                type="button"
-                className="itmu-notif-btn"
-                onClick={() => {
-                  setNotificationsOpen(!notificationsOpen);
-                  setProfileDropdownOpen(false);
-                }}
-                aria-label="Notifications"
-              >
-                <Bell size={20} color="#172B24" />
-                <span className="itmu-notif-badge">3</span>
-              </button>
-
-              {notificationsOpen && (
-                <div className="itmu-dropdown-panel itmu-notif-panel">
-                  <div className="itmu-dropdown-head">
-                    <strong>Notifications</strong>
-                    <span className="itmu-chip-small">3 New</span>
-                  </div>
-                  <div className="itmu-notif-list">
-                    <div className="itmu-notif-item">
-                      <div className="itmu-notif-dot" />
-                      <div>
-                        <p><strong>Store Catalog:</strong> {metrics.total_products} botanical varieties available.</p>
-                        <small>2 min ago</small>
-                      </div>
-                    </div>
-                    <div className="itmu-notif-item">
-                      <div className="itmu-notif-dot itmu-notif-dot--amber" />
-                      <div>
-                        <p><strong>Stock Health Check:</strong> {metrics.low_stock_products} products below inventory reorder line.</p>
-                        <small>15 min ago</small>
-                      </div>
-                    </div>
-                  </div>
-                  <div className="itmu-dropdown-foot">
-                    <button type="button" onClick={() => setNotificationsOpen(false)}>Close</button>
-                  </div>
-                </div>
-              )}
-            </div>
+            <AdminNotificationBell
+              open={notificationsOpen}
+              onToggle={() => {
+                setNotificationsOpen((prev) => !prev);
+                setProfileDropdownOpen(false);
+              }}
+              onClose={() => setNotificationsOpen(false)}
+              onNavigate={(path) => {
+                if (onNavigate) {
+                  onNavigate(path);
+                } else {
+                  window.history.pushState({}, '', path);
+                  window.dispatchEvent(new PopStateEvent('popstate'));
+                }
+              }}
+            />
 
             {/* Admin Profile Pill */}
             <div className="itmu-dropdown-rel">

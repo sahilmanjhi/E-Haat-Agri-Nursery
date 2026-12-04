@@ -1425,6 +1425,166 @@ export async function adminGlobalSearch(query, { limit = 5, signal } = {}) {
   }
 }
 
+/**
+ * Shared helper for authenticated Admin Settings JSON endpoints.
+ */
+async function adminSettingsRequest(endpoint, { method = 'GET', body, triggerSync = false } = {}) {
+  try {
+    const headers = getAdminAuthHeaders(body ? { 'Content-Type': 'application/json' } : {});
+    const res = await fetch(`${API_BASE}${endpoint}`, {
+      method,
+      headers,
+      credentials: 'include',
+      body: body ? JSON.stringify(body) : undefined,
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      return {
+        status: 'error',
+        code: data.code || `HTTP_${res.status}`,
+        message: data.message || `Request failed with status ${res.status}.`
+      };
+    }
+    if (triggerSync) {
+      notifyDataChanged();
+    }
+    return data;
+  } catch (err) {
+    return {
+      status: 'error',
+      code: 'NETWORK_ERROR',
+      message: 'Unable to reach backend server. Please verify Django is running.'
+    };
+  }
+}
+
+export function fetchAdminSettings() {
+  return adminSettingsRequest('/admin/settings/');
+}
+
+export function updateAdminSettings(payload) {
+  return adminSettingsRequest('/admin/settings/', { method: 'PUT', body: payload, triggerSync: true });
+}
+
+export function fetchAdminProfile() {
+  return adminSettingsRequest('/admin/settings/profile/');
+}
+
+export function updateAdminProfile(payload) {
+  return adminSettingsRequest('/admin/settings/profile/', { method: 'PUT', body: payload });
+}
+
+export async function changeAdminPassword(payload) {
+  const res = await adminSettingsRequest('/admin/settings/change-password/', { method: 'POST', body: payload });
+  if (res?.status === 'success' && res.token) {
+    setAdminAuthToken(res.token);
+  }
+  return res;
+}
+
+export function fetchAdminSessions() {
+  return adminSettingsRequest('/admin/settings/sessions/');
+}
+
+export async function logoutOtherAdminSessions() {
+  const res = await adminSettingsRequest('/admin/settings/sessions/logout-others/', { method: 'POST' });
+  if (res?.status === 'success' && res.token) {
+    setAdminAuthToken(res.token);
+  }
+  return res;
+}
+
+export function lookupSettingsCustomer(query = '') {
+  const params = new URLSearchParams();
+  if (query) params.set('q', query);
+  return adminSettingsRequest(`/admin/settings/customers/lookup/?${params.toString()}`);
+}
+
+export function blockOrUnblockCustomer(customerId, payload) {
+  return adminSettingsRequest(`/admin/settings/customers/${encodeURIComponent(customerId)}/block/`, {
+    method: 'POST',
+    body: payload,
+    triggerSync: true
+  });
+}
+
+export function lookupSettingsOrder(query = '') {
+  const params = new URLSearchParams();
+  if (query) params.set('q', query);
+  return adminSettingsRequest(`/admin/settings/orders/lookup/?${params.toString()}`);
+}
+
+export function cancelOrderFromSettings(orderIdOrNumber, payload) {
+  return adminSettingsRequest(`/admin/settings/orders/${encodeURIComponent(orderIdOrNumber)}/cancel/`, {
+    method: 'POST',
+    body: payload,
+    triggerSync: true
+  });
+}
+
+export function updateOrderRefundStatus(orderIdOrNumber, refundStatus) {
+  return adminSettingsRequest(`/admin/settings/orders/${encodeURIComponent(orderIdOrNumber)}/refund-status/`, {
+    method: 'POST',
+    body: { refund_status: refundStatus },
+    triggerSync: true
+  });
+}
+
+function buildLogsQueryString(filters = {}) {
+  const params = new URLSearchParams();
+  if (filters.search) params.set('search', filters.search);
+  if (filters.action && filters.action !== 'all') params.set('action', filters.action);
+  if (filters.dateFrom) params.set('date_from', filters.dateFrom);
+  if (filters.dateTo) params.set('date_to', filters.dateTo);
+  return params;
+}
+
+export function fetchSecurityLogs(filters = {}) {
+  const params = buildLogsQueryString(filters);
+  return adminSettingsRequest(`/admin/settings/activity-logs/?${params.toString()}`);
+}
+
+export async function exportSecurityLogsCsv(filters = {}) {
+  try {
+    const params = buildLogsQueryString(filters);
+    params.set('export', 'csv');
+    const res = await fetch(`${API_BASE}/admin/settings/activity-logs/?${params.toString()}`, {
+      headers: getAdminAuthHeaders(),
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      return { status: 'error', message: 'Failed to export security logs.' };
+    }
+    const blob = await res.blob();
+    const url = window.URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = 'itmu_ehaat_security_logs.csv';
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    window.URL.revokeObjectURL(url);
+    return { status: 'success' };
+  } catch (err) {
+    return { status: 'error', message: 'Network error exporting CSV.' };
+  }
+}
+
+export function fetchSystemInfo() {
+  return adminSettingsRequest('/admin/settings/system-info/');
+}
+
+export function fetchAdminNotifications(limit = 20) {
+  return adminSettingsRequest(`/admin/notifications/?limit=${encodeURIComponent(limit)}`);
+}
+
+export function markAdminNotificationsRead(id = null) {
+  return adminSettingsRequest('/admin/notifications/mark-read/', {
+    method: 'POST',
+    body: id ? { id } : { mark_all: true }
+  });
+}
+
 
 
 

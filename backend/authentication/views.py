@@ -4,22 +4,33 @@ import json
 import random
 import re
 import time
-from datetime import timedelta
+import csv
+import io
+import platform
+import django
+from datetime import timedelta, datetime
 from decimal import Decimal
 from django.conf import settings
 from django.db.models import Q, Count, Sum, F
-from django.db import transaction
+from django.db import transaction, connection
 from django.utils import timezone
 from django.http import JsonResponse, HttpResponse
 from django.views.decorators.csrf import csrf_exempt
 from django.views.decorators.http import require_http_methods
-from django.contrib.auth import authenticate, login, logout, get_user_model
+from django.contrib.auth import authenticate, login, logout, get_user_model, update_session_auth_hash
 from django.contrib.auth.decorators import login_required
+from django.contrib.sessions.models import Session
 from django.core.mail import send_mail
 try:
-    from .models import Category, Product, Stock, Role, UserProfile, Order, OrderItem, Cart, CartItem
+    from .models import (
+        Category, Product, Stock, Role, UserProfile, Order, OrderItem, Cart, CartItem,
+        StoreSettings, AdminActivityLog, AdminNotification, DEFAULT_ALLOWED_STATUS_TRANSITIONS
+    )
 except ImportError:
-    from authentication.models import Category, Product, Stock, Role, UserProfile, Order, OrderItem, Cart, CartItem
+    from authentication.models import (
+        Category, Product, Stock, Role, UserProfile, Order, OrderItem, Cart, CartItem,
+        StoreSettings, AdminActivityLog, AdminNotification, DEFAULT_ALLOWED_STATUS_TRANSITIONS
+    )
 
 # Ephemeral in-memory caches for verification codes (No database storage)
 _EPHEMERAL_OTP_STORE = {}    # { phone: { 'otp': code, 'expires_at': ts } }
@@ -255,11 +266,65 @@ def _generate_jwt_tokens(user):
     }
 
 
+def _is_user_blocked(user):
+    """Return True if a user account is inactive or explicitly blocked."""
+    if not user:
+        return False
+    if not getattr(user, 'is_active', True):
+        return True
+    try:
+        prof = getattr(user, 'profile', None)
+        if prof is None and getattr(user, 'pk', None):
+            prof = UserProfile.objects.filter(user=user).first()
+        if prof and getattr(prof, 'is_blocked', False):
+            return True
+    except Exception:
+        pass
+    return False
+
+
+def log_admin_activity(user, action, target_type='', target_identifier='', details=''):
+    """Record an immutable audit entry in AdminActivityLog."""
+    try:
+        if user and getattr(user, 'is_authenticated', False):
+            full = getattr(user, 'get_full_name', lambda: '')()
+            admin_name = full or getattr(user, 'first_name', '') or getattr(user, 'username', '') or f'Admin #{user.pk}'
+            admin_user = user
+        else:
+            admin_name = 'System'
+            admin_user = None
+        AdminActivityLog.objects.create(
+            admin_user=admin_user,
+            admin_name=str(admin_name)[:150],
+            action=str(action)[:80],
+            target_type=str(target_type or '')[:40],
+            target_identifier=str(target_identifier or '')[:120],
+            details=str(details or ''),
+        )
+    except Exception:
+        pass
+
+
+def create_admin_notification(category, title, message, target_path='/admin/orders', reference_id=''):
+    """Persist a live notification item for the admin notification bar."""
+    try:
+        AdminNotification.objects.create(
+            category=str(category or 'new_order')[:40],
+            title=str(title or '')[:150],
+            message=str(message or ''),
+            target_path=str(target_path or '/admin/orders')[:150],
+            reference_id=str(reference_id or '')[:100],
+        )
+    except Exception:
+        pass
+
+
 def _get_authenticated_user(request):
     """
     Strictly resolves the authenticated user using:
     1. DRF SimpleJWT Token (Authorization: Bearer <token>) if present.
     2. Session-based authentication (request.user).
+    Enforces account active/unblocked state and token_valid_after revocation.
     """
     if not request:
         return None
@@ -273,12 +338,23 @@ def _get_authenticated_user(request):
             validated_token = jwt_auth.get_validated_token(raw_token)
             user = jwt_auth.get_user(validated_token)
             if user and user.is_authenticated:
+                if _is_user_blocked(user):
+                    return None
+                prof = getattr(user, 'profile', None)
+                if prof is None and getattr(user, 'pk', None):
+                    prof = UserProfile.objects.filter(user=user).first()
+                if prof and prof.token_valid_after:
+                    token_iat = validated_token.get('iat')
+                    if token_iat is not None and float(token_iat) < prof.token_valid_after.timestamp():
+                        return None
                 return user
         except Exception:
             pass
 
     user = getattr(request, 'user', None)
     if user and getattr(user, 'is_authenticated', False):
+        if _is_user_blocked(user):
+            return None
         return user
     return None
 
@@ -321,9 +397,18 @@ def _get_customer_user(request):
             validated_token = jwt_auth.get_validated_token(raw_token)
             user = jwt_auth.get_user(validated_token)
             if user and user.is_authenticated:
+                if _is_user_blocked(user):
+                    return None
                 if _is_admin_user(user):
                     # Admin credentials must never be treated as customer credentials
                     return None
+                prof = getattr(user, 'profile', None)
+                if prof is None and getattr(user, 'pk', None):
+                    prof = UserProfile.objects.filter(user=user).first()
+                if prof and prof.token_valid_after:
+                    token_iat = validated_token.get('iat')
+                    if token_iat is not None and float(token_iat) < prof.token_valid_after.timestamp():
+                        return None
                 return user
         except Exception:
             return None
@@ -331,6 +416,8 @@ def _get_customer_user(request):
     # Fallback to session, but only if session user is NOT an admin
     user = getattr(request, 'user', None)
     if user and getattr(user, 'is_authenticated', False):
+        if _is_user_blocked(user):
+            return None
         if _is_admin_user(user):
             return None
         return user
@@ -388,6 +475,14 @@ def category_list(request):
             defaults={'name': name, 'description': description, 'created_by': _get_authenticated_user(request)}
         )
         invalidate_catalog_cache()
+        if created:
+            log_admin_activity(
+                _get_authenticated_user(request),
+                'Category Added',
+                'Category',
+                f'Category #{cat.id}',
+                f'Added category "{cat.name}".'
+            )
         return JsonResponse({
             'status': 'success',
             'created': created,
@@ -436,9 +531,17 @@ def category_detail(request, pk):
                 'message': f'Cannot delete category "{category.name}" because {prod_count} product(s) are currently associated with it. Please reassign or remove those products first.'
             }, status=400)
 
+        cat_id = category.id
         cat_name = category.name
         category.delete()
         invalidate_catalog_cache()
+        log_admin_activity(
+            _get_authenticated_user(request),
+            'Category Deleted',
+            'Category',
+            f'Category #{cat_id}',
+            f'Deleted category "{cat_name}".'
+        )
         return JsonResponse({
             'status': 'success',
             'message': f'Category "{cat_name}" was successfully removed.'
@@ -475,6 +578,13 @@ def category_detail(request, pk):
 
         category.save()
         invalidate_catalog_cache()
+        log_admin_activity(
+            _get_authenticated_user(request),
+            'Category Updated',
+            'Category',
+            f'Category #{category.id}',
+            f'Updated category "{category.name}".'
+        )
         return JsonResponse({
             'status': 'success',
             'message': f'Category "{category.name}" updated successfully.',
@@ -655,6 +765,13 @@ def product_list(request):
                 stock_obj.save()
 
             invalidate_catalog_cache()
+            log_admin_activity(
+                _get_authenticated_user(request),
+                'Product Added',
+                'Product',
+                f'Product #{product.id}',
+                f'Added product "{product.name}" (Stock: {stock_obj.quantity}).'
+            )
             return JsonResponse({
                 'status': 'success',
                 'message': f'Product "{product.name}" created successfully!',
@@ -763,9 +880,17 @@ def product_detail(request, pk):
                 'message': 'Admin privileges required to delete products.'
             }, status=403)
 
+        prod_id = product.id
         product_name = product.name
         product.delete()
         invalidate_catalog_cache()
+        log_admin_activity(
+            _get_authenticated_user(request),
+            'Product Deleted',
+            'Product',
+            f'Product #{prod_id}',
+            f'Deleted product "{product_name}".'
+        )
         return JsonResponse({
             'status': 'success',
             'message': f'Product "{product_name}" has been permanently removed.'
@@ -968,6 +1093,13 @@ def product_detail(request, pk):
                 pass
 
         invalidate_catalog_cache()
+        log_admin_activity(
+            _get_authenticated_user(request),
+            'Product Updated',
+            'Product',
+            f'Product #{product.id}',
+            f'Updated product "{product.name}" (Price: ₹{product.price}, Stock: {stock_obj.quantity}).'
+        )
         return JsonResponse({
             'status': 'success',
             'message': f'Product "{product.name}" updated successfully!',
@@ -1009,6 +1141,13 @@ def product_toggle_stock(request, pk):
         stock_obj.quantity = 25
     stock_obj.save()
     invalidate_catalog_cache()
+    log_admin_activity(
+        _get_authenticated_user(request),
+        'Stock Updated',
+        'Product',
+        f'Product #{product.id}',
+        f'Toggled stock for "{product.name}" to {stock_obj.quantity} units.'
+    )
 
     return JsonResponse({
         'status': 'success',
@@ -1202,6 +1341,13 @@ def inventory_quick_update(request, pk):
 
     stock_obj.save()
     invalidate_catalog_cache()
+    log_admin_activity(
+        _get_authenticated_user(request),
+        'Stock Updated',
+        'Product',
+        f'Product #{product.id}',
+        f'Updated stock for "{product.name}" to {stock_obj.quantity} units (Reorder Level: {stock_obj.reorder_level}).'
+    )
 
     return JsonResponse({
         'status': 'success',
@@ -1268,6 +1414,14 @@ def inventory_batch_restock(request):
                 updated_count += 1
 
     invalidate_catalog_cache()
+    if updated_count > 0:
+        log_admin_activity(
+            _get_authenticated_user(request),
+            'Stock Updated',
+            'Inventory',
+            f'{updated_count} Products',
+            f'Batch replenished stock for {updated_count} product(s).'
+        )
     return JsonResponse({
         'status': 'success',
         'updated_count': updated_count,
@@ -1631,6 +1785,8 @@ def create_order(request):
     if not items_data:
         return JsonResponse({'status': 'error', 'message': 'Cart is empty. Please add items before placing an order.'}, status=400)
 
+    store_cfg = StoreSettings.get_solo()
+
     # 1. Server-side validation of all items and inventory stock BEFORE making any changes
     validated_items = []
     total_amount = Decimal('0.00')
@@ -1646,7 +1802,7 @@ def create_order(request):
         stock_obj = prod.stocks.first() if hasattr(prod, 'stocks') else None
         available = stock_obj.quantity if stock_obj else 25
 
-        if qty > available:
+        if store_cfg.prevent_negative_stock and qty > available:
             return JsonResponse({
                 'status': 'error',
                 'code': 'INSUFFICIENT_STOCK',
@@ -1735,6 +1891,28 @@ def create_order(request):
         if cust_email and (user.email or '').lower() != cust_email.lower():
             user = None
 
+    # Enforce customer account block rule during checkout (both authenticated and matched accounts)
+    candidate_users = [u for u in [user] if u is not None]
+    if not candidate_users and cust_email:
+        blocked_match = User.objects.filter(email__iexact=cust_email).first()
+        if blocked_match:
+            candidate_users.append(blocked_match)
+    if not candidate_users and cust_phone:
+        clean_p = re.sub(r'\D', '', cust_phone)
+        if len(clean_p) == 12 and clean_p.startswith('91'):
+            clean_p = clean_p[2:]
+        if clean_p:
+            bp = UserProfile.objects.filter(phone_number=clean_p).select_related('user').first()
+            if bp and bp.user:
+                candidate_users.append(bp.user)
+    for cu in candidate_users:
+        if _is_user_blocked(cu):
+            return JsonResponse({
+                'status': 'error',
+                'code': 'ACCOUNT_BLOCKED',
+                'message': 'Your customer account has been blocked and cannot place new orders.'
+            }, status=403)
+
     # Build shipping address string preserving customer contact info
     if not cust_name and user:
         cust_name = user.get_full_name() or user.first_name or user.username
@@ -1803,9 +1981,12 @@ def create_order(request):
                 has_pot=has_p
             )
 
-            # Deduct inventory stock in database
-            if stock_obj:
-                stock_obj.quantity = max(0, stock_obj.quantity - qty)
+            # Deduct inventory stock in database according to configured deduction rule
+            if stock_obj and store_cfg.stock_deduction_rule != 'on_order_confirmation':
+                if store_cfg.prevent_negative_stock:
+                    stock_obj.quantity = max(0, stock_obj.quantity - qty)
+                else:
+                    stock_obj.quantity = stock_obj.quantity - qty
                 stock_obj.save(update_fields=['quantity'])
 
         # Clear purchased items from customer's database cart
@@ -1819,6 +2000,35 @@ def create_order(request):
                 s_cart.items.all().delete()
 
         invalidate_catalog_cache()
+
+    if store_cfg.notify_new_order:
+        create_admin_notification(
+            'new_order',
+            f'New Order #{order.order_number}',
+            f'{cust_name or "Customer"} placed an order ({len(validated_items)} item(s)) for ₹{float(order.total_amount):,.2f}.',
+            target_path='/admin/orders',
+            reference_id=order.order_number,
+        )
+
+    low_thr = int(getattr(store_cfg, 'low_stock_threshold', 5) or 5)
+    for prod, qty, unit_price, subtotal, stock_obj, pot_name, has_p in validated_items:
+        if stock_obj:
+            if stock_obj.quantity <= 0 and (store_cfg.notify_out_of_stock or store_cfg.enable_out_of_stock_notifications):
+                create_admin_notification(
+                    'out_of_stock',
+                    f'Out of Stock: {prod.name}',
+                    f'"{prod.name}" reached 0 units after Order #{order.order_number}.',
+                    target_path='/admin/inventory',
+                    reference_id=str(prod.id),
+                )
+            elif 0 < stock_obj.quantity <= low_thr and (store_cfg.notify_low_stock or store_cfg.enable_low_stock_notifications):
+                create_admin_notification(
+                    'low_stock',
+                    f'Low Stock: {prod.name}',
+                    f'"{prod.name}" has {stock_obj.quantity} unit(s) left (threshold: {low_thr}).',
+                    target_path='/admin/inventory',
+                    reference_id=str(prod.id),
+                )
 
     order_dict = order.to_dict()
     return JsonResponse({
@@ -2028,11 +2238,54 @@ def admin_order_delete(request, pk):
     })
 
 
+def _apply_order_cancellation(order, actor_label='Admin', reason='', restore_stock=True, refund_status='Pending'):
+    """Cancel an order atomically, optionally restoring line-item stock once."""
+    already_cancelled = (order.status or '').strip().lower() == 'cancelled'
+    restored_units = 0
+    with transaction.atomic():
+        if not already_cancelled and restore_stock:
+            for item in order.items.select_related('product').all():
+                if item.product:
+                    stock_obj, _ = Stock.objects.get_or_create(
+                        product=item.product,
+                        defaults={'quantity': 0, 'reserved_quantity': 0, 'reorder_level': getattr(item.product, 'reorder_level', 5)}
+                    )
+                    stock_obj.quantity = max(0, int(stock_obj.quantity or 0) + int(item.quantity or 0))
+                    stock_obj.save(update_fields=['quantity'])
+                    restored_units += int(item.quantity or 0)
+
+        order.status = 'Cancelled'
+        if reason:
+            order.cancellation_reason = reason
+        if not order.cancelled_at:
+            order.cancelled_at = timezone.now()
+        if not order.cancelled_by:
+            order.cancelled_by = actor_label
+        order.refund_status = refund_status or ('Pending' if not order.refund_status or order.refund_status == 'Not Applicable' else order.refund_status)
+        order.save()
+        if restored_units > 0:
+            invalidate_catalog_cache()
+    if not already_cancelled:
+        try:
+            if StoreSettings.get_solo().notify_order_cancellation:
+                create_admin_notification(
+                    'order_cancelled',
+                    f'Order Cancelled: #{order.order_number}',
+                    f'Order #{order.order_number} cancelled by {actor_label}. Reason: {reason or "Not specified"}.',
+                    target_path='/admin/orders',
+                    reference_id=order.order_number,
+                )
+        except Exception:
+            pass
+    return restored_units
+
+
 @csrf_exempt
 @require_http_methods(["POST", "PATCH"])
 def admin_order_update_status(request, pk):
     """
-    Update order status, delivery tracking number, notes, and payment status.
+    Update order status, delivery tracking number, notes, and refund status.
+    Honors configured order status transitions, cancellation rules, and stock restoration.
     """
     user = _get_authenticated_user(request)
     if not _is_admin_user(user):
@@ -2056,20 +2309,76 @@ def admin_order_update_status(request, pk):
     except (json.JSONDecodeError, UnicodeDecodeError):
         return JsonResponse({'status': 'error', 'message': 'Invalid JSON body.'}, status=400)
 
+    store_cfg = StoreSettings.get_solo()
+    prev_status = (order.status or 'Pending').strip()
+
     # Allowed statuses
-    valid_statuses = ['pending', 'processing', 'dispatched', 'out_for_delivery', 'delivered', 'cancelled']
+    valid_statuses = ['pending', 'confirmed', 'processing', 'dispatched', 'out_for_delivery', 'delivered', 'cancelled']
     if 'status' in payload:
         new_status = str(payload['status']).strip().lower()
         if new_status in valid_statuses:
             status_map = {
                 'pending': 'Pending',
+                'confirmed': 'Confirmed',
                 'processing': 'Processing',
                 'dispatched': 'Dispatched',
                 'out_for_delivery': 'Out for Delivery',
                 'delivered': 'Delivered',
                 'cancelled': 'Cancelled',
             }
-            order.status = status_map.get(new_status, 'Pending')
+            target_display = status_map.get(new_status, 'Pending')
+
+            if target_display != prev_status:
+                allowed_map = store_cfg.allowed_status_transitions or {}
+                if prev_status in allowed_map and isinstance(allowed_map[prev_status], list):
+                    if target_display not in allowed_map[prev_status]:
+                        return JsonResponse({
+                            'status': 'error',
+                            'code': 'INVALID_TRANSITION',
+                            'message': f'Status transition from "{prev_status}" to "{target_display}" is disabled in Order Configuration.'
+                        }, status=400)
+
+            if new_status == 'cancelled':
+                if not store_cfg.allow_admin_cancellation:
+                    return JsonResponse({
+                        'status': 'error',
+                        'code': 'CANCELLATION_DISABLED',
+                        'message': 'Admin order cancellation is disabled in Order Configuration.'
+                    }, status=403)
+                reason = str(payload.get('cancellation_reason') or payload.get('reason') or '').strip()
+                refund_stat = str(payload.get('refund_status') or 'Pending').strip()
+                actor = f'Admin ({user.first_name or user.username})'
+                restored = _apply_order_cancellation(
+                    order,
+                    actor_label=actor,
+                    reason=reason or 'Cancelled by Administrator',
+                    restore_stock=store_cfg.restore_stock_on_cancellation,
+                    refund_status=refund_stat
+                )
+                log_admin_activity(
+                    user,
+                    'Order Cancelled',
+                    'Order',
+                    order.order_number,
+                    f'Order {order.order_number} cancelled ({reason or "No reason"}). Stock restored: {restored} unit(s).'
+                )
+            else:
+                if (
+                    store_cfg.stock_deduction_rule == 'on_order_confirmation'
+                    and prev_status.lower() == 'pending'
+                    and new_status in ['confirmed', 'processing', 'dispatched', 'out_for_delivery', 'delivered']
+                ):
+                    for item in order.items.select_related('product').all():
+                        if item.product:
+                            stk = item.product.stocks.first()
+                            if stk:
+                                stk.quantity = max(0, stk.quantity - item.quantity) if store_cfg.prevent_negative_stock else (stk.quantity - item.quantity)
+                                stk.save(update_fields=['quantity'])
+                    invalidate_catalog_cache()
+                order.status = target_display
+
+    if 'refund_status' in payload and str(order.status).lower() == 'cancelled':
+        order.refund_status = str(payload['refund_status']).strip() or order.refund_status
 
     if 'shipping_address' in payload:
         order.shipping_address = str(payload['shipping_address']).strip()
@@ -2166,6 +2475,8 @@ def admin_customers_list(request):
             'phone': phone or '—',
             'role': role_name,
             'is_active': u.is_active,
+            'is_blocked': bool(not u.is_active or (hasattr(u, 'profile') and u.profile and u.profile.is_blocked)),
+            'block_reason': u.profile.block_reason if (hasattr(u, 'profile') and u.profile) else '',
             'date_joined': u.date_joined.strftime('%d %b %Y, %I:%M %p') if u.date_joined else '—',
             'date_joined_short': u.date_joined.strftime('%d %b %Y') if u.date_joined else '—',
             'last_login': u.last_login.strftime('%d %b %Y, %I:%M %p') if u.last_login else 'Never',
@@ -2243,6 +2554,9 @@ def admin_customer_detail(request, pk):
             'phone': phone or '—',
             'role': role_name,
             'is_active': u.is_active,
+            'is_blocked': bool(not u.is_active or (hasattr(u, 'profile') and u.profile and u.profile.is_blocked)),
+            'block_reason': u.profile.block_reason if (hasattr(u, 'profile') and u.profile) else '',
+            'blocked_at': u.profile.blocked_at.strftime('%d %b %Y, %I:%M %p') if (hasattr(u, 'profile') and u.profile and u.profile.blocked_at) else '',
             'date_joined': u.date_joined.strftime('%d %b %Y, %I:%M %p') if u.date_joined else '—',
             'last_login': u.last_login.strftime('%d %b %Y, %I:%M %p') if u.last_login else 'Never',
             'orders_count': len(orders_data),
@@ -2322,12 +2636,32 @@ def admin_customer_toggle_status(request, pk):
 
     u.is_active = not u.is_active
     u.save(update_fields=['is_active'])
+    prof, _ = UserProfile.objects.get_or_create(user=u)
+    prof.is_blocked = not u.is_active
+    if prof.is_blocked:
+        prof.blocked_at = timezone.now()
+        if not prof.block_reason:
+            prof.block_reason = 'Suspended via Customer Management'
+    else:
+        prof.block_reason = ''
+        prof.blocked_at = None
+    prof.save(update_fields=['is_blocked', 'block_reason', 'blocked_at'])
+
+    admin_user = _get_authenticated_user(request)
+    log_admin_activity(
+        admin_user,
+        'Customer Blocked' if prof.is_blocked else 'Customer Unblocked',
+        'Customer',
+        f'Customer #{u.id}',
+        f'{"Blocked" if prof.is_blocked else "Unblocked"} customer "{u.first_name or u.username}".'
+    )
 
     return JsonResponse({
         'status': 'success',
         'id': u.id,
         'is_active': u.is_active,
-        'message': f'Customer "{u.first_name or u.username}" status changed to {"Active" if u.is_active else "Suspended"}.'
+        'is_blocked': prof.is_blocked,
+        'message': f'Customer "{u.first_name or u.username}" status changed to {"Active" if u.is_active else "Blocked"}.'
     })
 
 
@@ -2736,6 +3070,18 @@ def register_user(request):
     login(request, user)
     tokens = _generate_jwt_tokens(user)
 
+    try:
+        if StoreSettings.get_solo().notify_customer_registration:
+            create_admin_notification(
+                'customer_registered',
+                'New Customer Registered',
+                f'{user.first_name or user.username} ({user.email}) joined ITM E-Haat.',
+                target_path='/admin/customers',
+                reference_id=str(user.id),
+            )
+    except Exception:
+        pass
+
     return JsonResponse({
         'status': 'success',
         'message': f'Account created successfully! Welcome to E-Haat, {user.first_name}!',
@@ -2788,6 +3134,16 @@ def login_user(request):
             if not matched_user:
                 matched_user = User.objects.filter(first_name__iexact=identifier).first()
 
+    if matched_user and _is_user_blocked(matched_user):
+        prof = getattr(matched_user, 'profile', None)
+        reason_txt = getattr(prof, 'block_reason', '') if prof else ''
+        suffix = f' Reason: {reason_txt}' if reason_txt else ''
+        return JsonResponse({
+            'status': 'error',
+            'code': 'ACCOUNT_BLOCKED',
+            'message': f'Your account has been blocked.{suffix} Please contact store support.'
+        }, status=403)
+
     auth_username = matched_user.username if matched_user else identifier
     user = authenticate(request, username=auth_username, password=password)
 
@@ -2807,6 +3163,13 @@ def login_user(request):
 
     login(request, user)
     tokens = _generate_jwt_tokens(user)
+    log_admin_activity(
+        user,
+        'Admin Login',
+        'Session',
+        f'Admin #{user.id}',
+        f'Administrator "{user.username}" signed into the Admin Portal.'
+    )
     return JsonResponse({
         'status': 'success',
         'message': f'Welcome back, {user.first_name or user.username}!',
@@ -3067,6 +3430,13 @@ def admin_login(request):
 
     login(request, user)
     tokens = _generate_jwt_tokens(user)
+    log_admin_activity(
+        user,
+        'Admin Login',
+        'Session',
+        f'Admin #{user.id}',
+        f'Administrator "{user.username}" signed into the Admin Portal.'
+    )
     return JsonResponse({
         'status': 'success',
         'message': f'Welcome back, {user.first_name or user.username}!',
@@ -3495,6 +3865,893 @@ def admin_global_search(request):
         'orders': orders_data,
         'customers': customers_data,
     })
+
+
+# ---------------------------------------------------------------------------
+#  Admin Settings, Security Audit Logs & Operations Endpoints
+# ---------------------------------------------------------------------------
+
+def _decode_session_user_id(session_obj):
+    try:
+        data = session_obj.get_decoded()
+        return str(data.get('_auth_user_id') or '')
+    except Exception:
+        return ''
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def customer_order_cancel(request, order_number):
+    """Allow an authenticated customer (or verified guest) to cancel eligible orders if enabled."""
+    store_cfg = StoreSettings.get_solo()
+    if not store_cfg.allow_customer_cancellation:
+        return JsonResponse({
+            'status': 'error',
+            'code': 'CUSTOMER_CANCELLATION_DISABLED',
+            'message': 'Order cancellation by customers is currently disabled in store settings.'
+        }, status=403)
+
+    order = Order.objects.filter(order_number__iexact=order_number).prefetch_related('items', 'items__product').first()
+    if not order:
+        return JsonResponse({'status': 'error', 'message': f'Order #{order_number} not found.'}, status=404)
+
+    user = _get_authenticated_user(request)
+    is_owner = bool(user and user.is_authenticated and order.customer_id and order.customer_id == user.id)
+    if not is_owner:
+        try:
+            payload = json.loads(request.body.decode('utf-8')) if request.body else {}
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            payload = {}
+        phone = str(payload.get('phone') or request.GET.get('phone') or '').strip()
+        email = str(payload.get('email') or request.GET.get('email') or '').strip()
+        is_owner = bool(
+            (phone and phone in (order.shipping_address or '')) or
+            (email and order.customer and (order.customer.email or '').lower() == email.lower())
+        )
+    else:
+        try:
+            payload = json.loads(request.body.decode('utf-8')) if request.body else {}
+        except (json.JSONDecodeError, UnicodeDecodeError):
+            payload = {}
+
+    if not is_owner:
+        return JsonResponse({'status': 'error', 'code': 'FORBIDDEN', 'message': 'You are not authorized to cancel this order.'}, status=403)
+
+    curr = (order.status or '').strip().lower()
+    if curr == 'cancelled':
+        return JsonResponse({'status': 'error', 'message': 'This order is already cancelled.'}, status=400)
+    if curr in ['delivered', 'out for delivery', 'out_for_delivery']:
+        return JsonResponse({'status': 'error', 'message': f'Orders in "{order.status}" status cannot be cancelled by customer.'}, status=400)
+
+    reason = str(payload.get('reason') or payload.get('cancellation_reason') or '').strip()
+    if store_cfg.require_cancellation_reason and not reason:
+        return JsonResponse({'status': 'error', 'message': 'A cancellation reason is required.'}, status=400)
+
+    actor = f'Customer ({user.first_name or user.username})' if user else 'Customer'
+    restored = _apply_order_cancellation(
+        order,
+        actor_label=actor,
+        reason=reason or 'Cancelled by customer',
+        restore_stock=store_cfg.restore_stock_on_cancellation,
+        refund_status='Pending'
+    )
+    log_admin_activity(
+        None,
+        'Order Cancelled',
+        'Order',
+        order.order_number,
+        f'Customer cancelled order {order.order_number} ({reason or "No reason"}). Stock restored: {restored} unit(s).'
+    )
+
+    return JsonResponse({
+        'status': 'success',
+        'message': f'Order {order.order_number} has been cancelled.',
+        'restored_units': restored,
+        'order': order.to_dict()
+    })
+
+
+@csrf_exempt
+@require_http_methods(["GET", "PUT", "PATCH"])
+def admin_settings_config(request):
+    """Retrieve or update persistent StoreSettings (General, Orders, Inventory, Notifications)."""
+    admin = _get_admin_user(request)
+    if not admin:
+        return JsonResponse({'status': 'error', 'code': 'ACCESS_DENIED', 'message': 'Admin authentication required.'}, status=401)
+
+    cfg = StoreSettings.get_solo()
+    if request.method == "GET":
+        return JsonResponse({'status': 'success', 'settings': cfg.to_dict()})
+
+    try:
+        payload = json.loads(request.body.decode('utf-8')) if request.body else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON payload.'}, status=400)
+
+    section_name = str(payload.get('section') or 'Store Settings').strip()
+
+    # General & Store Info
+    if 'store_name' in payload:
+        val = str(payload['store_name']).strip()
+        if not val:
+            return JsonResponse({'status': 'error', 'message': 'Store Name cannot be empty.'}, status=400)
+        cfg.store_name = val[:150]
+
+    if 'store_email' in payload:
+        val = str(payload['store_email']).strip()
+        if not val or not re.match(r'^[\w\.-]+@[\w\.-]+\.\w+$', val):
+            return JsonResponse({'status': 'error', 'message': 'Please enter a valid Store Email address.'}, status=400)
+        cfg.store_email = val
+
+    if 'contact_number' in payload:
+        cfg.contact_number = str(payload['contact_number'] or '').strip()[:30]
+
+    if 'business_address' in payload:
+        cfg.business_address = str(payload['business_address'] or '').strip()
+
+    if 'store_description' in payload:
+        cfg.store_description = str(payload['store_description'] or '').strip()
+
+    # Order Configuration
+    for bool_field in [
+        'allow_customer_cancellation',
+        'allow_admin_cancellation',
+        'require_cancellation_reason',
+        'enable_low_stock_notifications',
+        'enable_out_of_stock_notifications',
+        'prevent_negative_stock',
+        'restore_stock_on_cancellation',
+        'notify_new_order',
+        'notify_low_stock',
+        'notify_out_of_stock',
+        'notify_customer_registration',
+        'notify_order_cancellation',
+        'notify_security_alerts',
+    ]:
+        if bool_field in payload:
+            setattr(cfg, bool_field, bool(payload[bool_field]))
+
+    if 'low_stock_threshold' in payload:
+        try:
+            thr = int(payload['low_stock_threshold'])
+            if thr < 0 or thr > 10000:
+                return JsonResponse({'status': 'error', 'message': 'Low stock threshold must be between 0 and 10,000.'}, status=400)
+            cfg.low_stock_threshold = thr
+        except (ValueError, TypeError):
+            return JsonResponse({'status': 'error', 'message': 'Low stock threshold must be a whole number.'}, status=400)
+
+    if 'stock_deduction_rule' in payload:
+        rule = str(payload['stock_deduction_rule']).strip()
+        if rule not in ('on_order_placement', 'on_order_confirmation'):
+            return JsonResponse({'status': 'error', 'message': 'Invalid stock deduction rule.'}, status=400)
+        cfg.stock_deduction_rule = rule
+
+    if 'allowed_status_transitions' in payload:
+        transitions = payload['allowed_status_transitions']
+        if not isinstance(transitions, dict):
+            return JsonResponse({'status': 'error', 'message': 'Invalid status transition map.'}, status=400)
+        valid_keys = set(DEFAULT_ALLOWED_STATUS_TRANSITIONS.keys())
+        cleaned = {}
+        for k, v in transitions.items():
+            if k in valid_keys and isinstance(v, list):
+                cleaned[k] = [s for s in v if s in valid_keys and s != k]
+        if cleaned:
+            cfg.allowed_status_transitions = cleaned
+
+    cfg.updated_by = admin
+    cfg.save()
+
+    log_admin_activity(
+        admin,
+        'Settings Updated',
+        'Settings',
+        section_name,
+        f'Updated {section_name} configuration.'
+    )
+
+    return JsonResponse({
+        'status': 'success',
+        'message': f'{section_name} saved successfully.',
+        'settings': cfg.to_dict()
+    })
+
+
+@csrf_exempt
+@require_http_methods(["GET", "PUT", "PATCH"])
+def admin_settings_profile(request):
+    """Get or update the signed-in administrator profile."""
+    admin = _get_admin_user(request)
+    if not admin:
+        return JsonResponse({'status': 'error', 'code': 'ACCESS_DENIED', 'message': 'Admin authentication required.'}, status=401)
+
+    prof, _ = UserProfile.objects.get_or_create(user=admin)
+
+    def _serialize_admin(u, p):
+        role_name = p.role.name if (p and p.role) else ('Super Admin' if u.is_superuser else 'Admin')
+        return {
+            'id': u.id,
+            'username': u.username,
+            'first_name': u.first_name or '',
+            'last_name': u.last_name or '',
+            'full_name': f'{u.first_name} {u.last_name}'.strip() or u.username,
+            'email': u.email or '',
+            'phone': p.phone_number or '',
+            'bio_location': p.address or '',
+            'role': role_name,
+            'date_joined': timezone.localtime(u.date_joined).strftime('%d %b %Y, %I:%M %p') if u.date_joined else '',
+            'last_login': timezone.localtime(u.last_login).strftime('%d %b %Y, %I:%M %p') if u.last_login else 'Active Now',
+        }
+
+    if request.method == "GET":
+        return JsonResponse({'status': 'success', 'profile': _serialize_admin(admin, prof)})
+
+    try:
+        payload = json.loads(request.body.decode('utf-8')) if request.body else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON payload.'}, status=400)
+
+    full_name = str(payload.get('full_name') or payload.get('name') or '').strip()
+    if full_name:
+        parts = full_name.split(None, 1)
+        admin.first_name = parts[0]
+        admin.last_name = parts[1] if len(parts) > 1 else ''
+    else:
+        if 'first_name' in payload:
+            admin.first_name = str(payload['first_name'] or '').strip()
+        if 'last_name' in payload:
+            admin.last_name = str(payload['last_name'] or '').strip()
+
+    if not admin.first_name:
+        return JsonResponse({'status': 'error', 'message': 'Admin Name cannot be empty.'}, status=400)
+
+    if 'email' in payload:
+        email = str(payload['email']).strip().lower()
+        if not email or not re.match(r'^[\w\.-]+@[\w\.-]+\.\w+$', email):
+            return JsonResponse({'status': 'error', 'message': 'Please provide a valid Email Address.'}, status=400)
+        if User.objects.filter(email__iexact=email).exclude(pk=admin.pk).exists():
+            return JsonResponse({'status': 'error', 'message': 'Another account already uses that email address.'}, status=400)
+        admin.email = email
+
+    if 'phone' in payload:
+        prof.phone_number = str(payload['phone'] or '').strip()[:20]
+    if 'bio_location' in payload:
+        prof.address = str(payload['bio_location'] or '').strip()
+
+    admin.save()
+    prof.save()
+
+    log_admin_activity(
+        admin,
+        'Settings Updated',
+        'Account',
+        f'Admin #{admin.id}',
+        f'Updated admin profile details for "{admin.first_name} {admin.last_name}".'.strip()
+    )
+
+    return JsonResponse({
+        'status': 'success',
+        'message': 'Admin profile updated successfully.',
+        'profile': _serialize_admin(admin, prof)
+    })
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def admin_settings_change_password(request):
+    """Verify current password and update administrator account password."""
+    admin = _get_admin_user(request)
+    if not admin:
+        return JsonResponse({'status': 'error', 'code': 'ACCESS_DENIED', 'message': 'Admin authentication required.'}, status=401)
+
+    try:
+        payload = json.loads(request.body.decode('utf-8')) if request.body else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON payload.'}, status=400)
+
+    current_password = str(payload.get('current_password') or '')
+    new_password = str(payload.get('new_password') or '')
+    confirm_password = str(payload.get('confirm_password') or '')
+
+    if not current_password or not new_password or not confirm_password:
+        return JsonResponse({'status': 'error', 'message': 'All password fields are required.'}, status=400)
+
+    if not admin.check_password(current_password):
+        return JsonResponse({'status': 'error', 'message': 'Current password is incorrect.'}, status=400)
+
+    if len(new_password) < 6:
+        return JsonResponse({'status': 'error', 'message': 'New password must be at least 6 characters long.'}, status=400)
+
+    if new_password != confirm_password:
+        return JsonResponse({'status': 'error', 'message': 'New password and confirmation do not match.'}, status=400)
+
+    if current_password == new_password:
+        return JsonResponse({'status': 'error', 'message': 'New password must differ from your current password.'}, status=400)
+
+    admin.set_password(new_password)
+    admin.save()
+    update_session_auth_hash(request, admin)
+    tokens = _generate_jwt_tokens(admin)
+
+    log_admin_activity(
+        admin,
+        'Password Changed',
+        'Account',
+        f'Admin #{admin.id}',
+        f'Administrator "{admin.username}" changed their account password.'
+    )
+
+    return JsonResponse({
+        'status': 'success',
+        'message': 'Password updated successfully.',
+        'token': tokens['token'],
+        'access': tokens['access'],
+    })
+
+
+@require_http_methods(["GET"])
+def admin_settings_sessions(request):
+    """Return active Django session summary and token revocation info for current admin."""
+    admin = _get_admin_user(request)
+    if not admin:
+        return JsonResponse({'status': 'error', 'code': 'ACCESS_DENIED', 'message': 'Admin authentication required.'}, status=401)
+
+    current_key = getattr(getattr(request, 'session', None), 'session_key', None)
+    active_sessions = []
+    now = timezone.now()
+    for sess in Session.objects.filter(expire_date__gte=now).order_by('-expire_date'):
+        if _decode_session_user_id(sess) == str(admin.id):
+            key_tail = sess.session_key[-6:] if sess.session_key else 'session'
+            active_sessions.append({
+                'id': f'sess_...{key_tail}',
+                'is_current': bool(current_key and sess.session_key == current_key),
+                'expires_at': timezone.localtime(sess.expire_date).strftime('%d %b %Y, %I:%M %p'),
+            })
+
+    prof, _ = UserProfile.objects.get_or_create(user=admin)
+    return JsonResponse({
+        'status': 'success',
+        'sessions_info': {
+            'active_django_sessions': len(active_sessions),
+            'sessions': active_sessions,
+            'auth_method': 'JWT Bearer Token + Django Session',
+            'last_login': timezone.localtime(admin.last_login).strftime('%d %b %Y, %I:%M %p') if admin.last_login else 'Active Now',
+            'token_valid_after': timezone.localtime(prof.token_valid_after).strftime('%d %b %Y, %I:%M %p') if prof.token_valid_after else 'Not revoked',
+            'supports_logout_others': True,
+        }
+    })
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def admin_settings_logout_other_sessions(request):
+    """Invalidate other active admin Django sessions and previously issued JWT tokens."""
+    admin = _get_admin_user(request)
+    if not admin:
+        return JsonResponse({'status': 'error', 'code': 'ACCESS_DENIED', 'message': 'Admin authentication required.'}, status=401)
+
+    current_key = getattr(getattr(request, 'session', None), 'session_key', None)
+    revoked_count = 0
+    for sess in Session.objects.filter(expire_date__gte=timezone.now()):
+        if _decode_session_user_id(sess) == str(admin.id):
+            if not current_key or sess.session_key != current_key:
+                sess.delete()
+                revoked_count += 1
+
+    prof, _ = UserProfile.objects.get_or_create(user=admin)
+    # Truncate to whole second so newly issued token (iat == now) remains valid while older tokens fail
+    prof.token_valid_after = timezone.now().replace(microsecond=0)
+    prof.save(update_fields=['token_valid_after'])
+
+    tokens = _generate_jwt_tokens(admin)
+    log_admin_activity(
+        admin,
+        'Settings Updated',
+        'Session',
+        f'Admin #{admin.id}',
+        f'Revoked {revoked_count} other Django session(s) and invalidated older JWT tokens.'
+    )
+
+    return JsonResponse({
+        'status': 'success',
+        'revoked_sessions': revoked_count,
+        'message': 'Logged out from other active sessions successfully.',
+        'token': tokens['token'],
+        'access': tokens['access'],
+    })
+
+
+@require_http_methods(["GET"])
+def admin_settings_customer_lookup(request):
+    """Search non-admin customer by Customer ID (primary), username, email, or phone."""
+    admin = _get_admin_user(request)
+    if not admin:
+        return JsonResponse({'status': 'error', 'code': 'ACCESS_DENIED', 'message': 'Admin authentication required.'}, status=401)
+
+    q = str(request.GET.get('q') or request.GET.get('customer_id') or '').strip()
+    base_qs = User.objects.filter(is_staff=False, is_superuser=False).select_related('profile', 'profile__role')
+
+    def _serialize_customer(u, include_orders=False):
+        prof = getattr(u, 'profile', None)
+        phone = prof.phone_number if prof else ''
+        full_name = f'{u.first_name} {u.last_name}'.strip() or u.username
+        is_blocked = _is_user_blocked(u)
+        orders_qs = Order.objects.filter(customer=u).prefetch_related('items', 'items__product').order_by('-created_at')
+        orders_list = [o.to_dict() for o in orders_qs] if include_orders else []
+        orders_cnt = len(orders_list) if include_orders else orders_qs.count()
+        total_spent = sum(
+            float(o.total_amount)
+            for o in orders_qs
+            if (o.status or '').lower() != 'cancelled'
+        )
+        data = {
+            'id': u.id,
+            'username': u.username,
+            'name': full_name,
+            'email': u.email or '—',
+            'phone': phone or '—',
+            'is_active': u.is_active,
+            'is_blocked': is_blocked,
+            'status': 'Blocked' if is_blocked else 'Active',
+            'block_reason': prof.block_reason if prof else '',
+            'blocked_at': timezone.localtime(prof.blocked_at).strftime('%d %b %Y, %I:%M %p') if (prof and prof.blocked_at) else '',
+            'date_joined': timezone.localtime(u.date_joined).strftime('%d %b %Y, %I:%M %p') if u.date_joined else '—',
+            'last_login': timezone.localtime(u.last_login).strftime('%d %b %Y, %I:%M %p') if u.last_login else 'Never',
+            'orders_count': orders_cnt,
+            'total_spent': round(total_spent, 2),
+        }
+        if include_orders:
+            data['orders'] = orders_list
+        return data
+
+    if not q:
+        recent = [_serialize_customer(u, include_orders=False) for u in base_qs.order_by('-date_joined')[:10]]
+        return JsonResponse({'status': 'success', 'customer': None, 'matches': recent})
+
+    clean_id = q.lstrip('#').strip()
+    exact = None
+    if clean_id.isdigit():
+        exact = base_qs.filter(pk=int(clean_id)).first()
+
+    if exact:
+        return JsonResponse({
+            'status': 'success',
+            'customer': _serialize_customer(exact, include_orders=True),
+            'matches': [_serialize_customer(exact, include_orders=False)]
+        })
+
+    matches_qs = base_qs.filter(
+        Q(username__icontains=q) |
+        Q(first_name__icontains=q) |
+        Q(last_name__icontains=q) |
+        Q(email__icontains=q) |
+        Q(profile__phone_number__icontains=q)
+    ).distinct().order_by('-date_joined')[:15]
+
+    matches = [_serialize_customer(u, include_orders=False) for u in matches_qs]
+    selected = _serialize_customer(matches_qs[0], include_orders=True) if len(matches_qs) == 1 else None
+    return JsonResponse({'status': 'success', 'customer': selected, 'matches': matches})
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def admin_settings_customer_block(request, pk):
+    """Block or unblock a customer account with mandatory block reason, preserving history."""
+    admin = _get_admin_user(request)
+    if not admin:
+        return JsonResponse({'status': 'error', 'code': 'ACCESS_DENIED', 'message': 'Admin authentication required.'}, status=401)
+
+    target = User.objects.filter(pk=pk).select_related('profile').first()
+    if not target:
+        return JsonResponse({'status': 'error', 'message': f'Customer #{pk} not found.'}, status=404)
+
+    if target.is_staff or target.is_superuser:
+        return JsonResponse({'status': 'error', 'message': 'Administrator accounts cannot be blocked here.'}, status=403)
+
+    try:
+        payload = json.loads(request.body.decode('utf-8')) if request.body else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON payload.'}, status=400)
+
+    action = str(payload.get('action') or 'block').strip().lower()
+    reason = str(payload.get('reason') or payload.get('block_reason') or '').strip()
+
+    if action not in ('block', 'unblock'):
+        return JsonResponse({'status': 'error', 'message': 'Invalid action. Use block or unblock.'}, status=400)
+
+    prof, _ = UserProfile.objects.get_or_create(user=target)
+
+    if action == 'block':
+        if not reason:
+            return JsonResponse({'status': 'error', 'message': 'Please enter a reason before blocking this customer.'}, status=400)
+        target.is_active = False
+        target.save(update_fields=['is_active'])
+        prof.is_blocked = True
+        prof.block_reason = reason
+        prof.blocked_at = timezone.now()
+        prof.token_valid_after = timezone.now().replace(microsecond=0)
+        prof.save(update_fields=['is_blocked', 'block_reason', 'blocked_at', 'token_valid_after'])
+
+        # Terminate active customer Django sessions
+        for sess in Session.objects.filter(expire_date__gte=timezone.now()):
+            if _decode_session_user_id(sess) == str(target.id):
+                sess.delete()
+
+        log_admin_activity(
+            admin,
+            'Customer Blocked',
+            'Customer',
+            f'Customer #{target.id}',
+            f'Blocked customer "{target.first_name or target.username}" ({target.email or target.username}). Reason: {reason}'
+        )
+        msg = f'Customer #{target.id} has been blocked. Login and new order placement are disabled.'
+    else:
+        target.is_active = True
+        target.save(update_fields=['is_active'])
+        prof.is_blocked = False
+        prof.block_reason = ''
+        prof.blocked_at = None
+        prof.save(update_fields=['is_blocked', 'block_reason', 'blocked_at'])
+
+        log_admin_activity(
+            admin,
+            'Customer Unblocked',
+            'Customer',
+            f'Customer #{target.id}',
+            f'Unblocked customer "{target.first_name or target.username}" ({target.email or target.username}).'
+        )
+        msg = f'Customer #{target.id} has been unblocked and restored to Active.'
+
+    orders_qs = Order.objects.filter(customer=target).prefetch_related('items', 'items__product').order_by('-created_at')
+    total_spent = sum(float(o.total_amount) for o in orders_qs if (o.status or '').lower() != 'cancelled')
+    return JsonResponse({
+        'status': 'success',
+        'message': msg,
+        'customer': {
+            'id': target.id,
+            'username': target.username,
+            'name': f'{target.first_name} {target.last_name}'.strip() or target.username,
+            'email': target.email or '—',
+            'phone': prof.phone_number or '—',
+            'is_active': target.is_active,
+            'is_blocked': prof.is_blocked,
+            'status': 'Blocked' if prof.is_blocked else 'Active',
+            'block_reason': prof.block_reason,
+            'blocked_at': timezone.localtime(prof.blocked_at).strftime('%d %b %Y, %I:%M %p') if prof.blocked_at else '',
+            'date_joined': timezone.localtime(target.date_joined).strftime('%d %b %Y, %I:%M %p') if target.date_joined else '—',
+            'last_login': timezone.localtime(target.last_login).strftime('%d %b %Y, %I:%M %p') if target.last_login else 'Never',
+            'orders_count': orders_qs.count(),
+            'total_spent': round(total_spent, 2),
+            'orders': [o.to_dict() for o in orders_qs],
+        }
+    })
+
+
+@require_http_methods(["GET"])
+def admin_settings_order_lookup(request):
+    """Look up an order by Order ID or Order Number for Admin Order Configuration."""
+    admin = _get_admin_user(request)
+    if not admin:
+        return JsonResponse({'status': 'error', 'code': 'ACCESS_DENIED', 'message': 'Admin authentication required.'}, status=401)
+
+    q = str(request.GET.get('q') or request.GET.get('order_id') or '').strip()
+    qs = Order.objects.all().prefetch_related('items', 'items__product').order_by('-created_at')
+
+    if not q:
+        recent = [o.to_dict() for o in qs[:10]]
+        return JsonResponse({'status': 'success', 'order': None, 'matches': recent})
+
+    clean = q.lstrip('#').strip()
+    exact = None
+    if clean.isdigit():
+        exact = qs.filter(pk=int(clean)).first()
+    if not exact:
+        exact = qs.filter(order_number__iexact=clean).first()
+
+    if exact:
+        d = exact.to_dict()
+        return JsonResponse({'status': 'success', 'order': d, 'matches': [d]})
+
+    matched = qs.filter(
+        Q(order_number__icontains=clean) |
+        Q(customer__first_name__icontains=clean) |
+        Q(customer__email__icontains=clean)
+    )[:12]
+    matches = [o.to_dict() for o in matched]
+    return JsonResponse({
+        'status': 'success',
+        'order': matches[0] if len(matches) == 1 else None,
+        'matches': matches
+    })
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def admin_settings_order_cancel(request, pk):
+    """Cancel a specific order with mandatory reason, honoring stock restoration & refund status."""
+    admin = _get_admin_user(request)
+    if not admin:
+        return JsonResponse({'status': 'error', 'code': 'ACCESS_DENIED', 'message': 'Admin authentication required.'}, status=401)
+
+    store_cfg = StoreSettings.get_solo()
+    if not store_cfg.allow_admin_cancellation:
+        return JsonResponse({
+            'status': 'error',
+            'code': 'CANCELLATION_DISABLED',
+            'message': 'Admin order cancellation is currently disabled in Order Configuration.'
+        }, status=403)
+
+    order = None
+    clean_pk = str(pk).lstrip('#').strip()
+    if clean_pk.isdigit():
+        order = Order.objects.filter(pk=int(clean_pk)).prefetch_related('items', 'items__product').first()
+    if not order:
+        order = Order.objects.filter(order_number__iexact=clean_pk).prefetch_related('items', 'items__product').first()
+    if not order:
+        return JsonResponse({'status': 'error', 'message': f'Order "{pk}" not found.'}, status=404)
+
+    if (order.status or '').strip().lower() == 'cancelled':
+        return JsonResponse({'status': 'error', 'message': f'Order {order.order_number} is already cancelled.'}, status=400)
+
+    try:
+        payload = json.loads(request.body.decode('utf-8')) if request.body else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON payload.'}, status=400)
+
+    reason = str(payload.get('reason') or payload.get('cancellation_reason') or '').strip()
+    if not reason:
+        return JsonResponse({'status': 'error', 'message': 'Cancellation reason is mandatory.'}, status=400)
+
+    refund_status = str(payload.get('refund_status') or 'Pending').strip()
+    actor = f'Admin ({admin.first_name or admin.username})'
+    restored = _apply_order_cancellation(
+        order,
+        actor_label=actor,
+        reason=reason,
+        restore_stock=store_cfg.restore_stock_on_cancellation,
+        refund_status=refund_status
+    )
+
+    log_admin_activity(
+        admin,
+        'Order Cancelled',
+        'Order',
+        order.order_number,
+        f'Cancelled order {order.order_number}. Reason: {reason}. Refund Status: {order.refund_status}. Stock restored: {restored} unit(s).'
+    )
+
+    return JsonResponse({
+        'status': 'success',
+        'restored_units': restored,
+        'message': f'Order {order.order_number} cancelled successfully.',
+        'order': order.to_dict()
+    })
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def admin_settings_order_refund(request, pk):
+    """Update refund status on an existing cancelled order."""
+    admin = _get_admin_user(request)
+    if not admin:
+        return JsonResponse({'status': 'error', 'code': 'ACCESS_DENIED', 'message': 'Admin authentication required.'}, status=401)
+
+    clean_pk = str(pk).lstrip('#').strip()
+    order = Order.objects.filter(pk=int(clean_pk)).first() if clean_pk.isdigit() else None
+    if not order:
+        order = Order.objects.filter(order_number__iexact=clean_pk).first()
+    if not order:
+        return JsonResponse({'status': 'error', 'message': f'Order "{pk}" not found.'}, status=404)
+
+    if (order.status or '').strip().lower() != 'cancelled':
+        return JsonResponse({'status': 'error', 'message': 'Refund tracking applies only to cancelled orders.'}, status=400)
+
+    try:
+        payload = json.loads(request.body.decode('utf-8')) if request.body else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        return JsonResponse({'status': 'error', 'message': 'Invalid JSON payload.'}, status=400)
+
+    new_refund = str(payload.get('refund_status') or '').strip()
+    allowed_refunds = ['Not Applicable', 'Pending', 'Initiated', 'Completed', 'Failed']
+    if new_refund not in allowed_refunds:
+        return JsonResponse({'status': 'error', 'message': 'Invalid refund status.'}, status=400)
+
+    order.refund_status = new_refund
+    order.save(update_fields=['refund_status'])
+
+    log_admin_activity(
+        admin,
+        'Settings Updated',
+        'Order',
+        order.order_number,
+        f'Updated refund status for {order.order_number} to "{new_refund}".'
+    )
+
+    return JsonResponse({
+        'status': 'success',
+        'message': f'Refund status updated to {new_refund}.',
+        'order': order.to_dict()
+    })
+
+
+@require_http_methods(["GET"])
+def admin_settings_activity_logs(request):
+    """
+    Read-only endpoint for AdminActivityLog.
+    Supports filtering by search query, action, date_from, date_to, and CSV export.
+    Mutations (POST/PUT/PATCH/DELETE) are strictly disallowed.
+    """
+    admin = _get_admin_user(request)
+    if not admin:
+        return JsonResponse({'status': 'error', 'code': 'ACCESS_DENIED', 'message': 'Admin authentication required.'}, status=401)
+
+    qs = AdminActivityLog.objects.all().order_by('-created_at')
+
+    action_filter = str(request.GET.get('action') or '').strip()
+    if action_filter and action_filter.lower() != 'all':
+        qs = qs.filter(action__iexact=action_filter)
+
+    search = str(request.GET.get('search') or '').strip()
+    if search:
+        qs = qs.filter(
+            Q(admin_name__icontains=search) |
+            Q(action__icontains=search) |
+            Q(target_identifier__icontains=search) |
+            Q(target_type__icontains=search) |
+            Q(details__icontains=search)
+        )
+
+    date_from = str(request.GET.get('date_from') or '').strip()
+    if date_from:
+        try:
+            d_from = datetime.strptime(date_from, '%Y-%m-%d').date()
+            qs = qs.filter(created_at__date__gte=d_from)
+        except ValueError:
+            pass
+
+    date_to = str(request.GET.get('date_to') or '').strip()
+    if date_to:
+        try:
+            d_to = datetime.strptime(date_to, '%Y-%m-%d').date()
+            qs = qs.filter(created_at__date__lte=d_to)
+        except ValueError:
+            pass
+
+    if str(request.GET.get('export') or '').lower() == 'csv':
+        buf = io.StringIO()
+        writer = csv.writer(buf)
+        writer.writerow(['Log ID', 'Admin ID', 'Admin Name', 'Action Performed', 'Affected Record', 'Date & Time', 'Action Details'])
+        for log in qs[:1000]:
+            d = log.to_dict()
+            writer.writerow([
+                d['id'],
+                d['admin_id'] if d['admin_id'] is not None else '',
+                d['admin_name'],
+                d['action'],
+                d['target_identifier'] or d['target_type'],
+                d['created_at'],
+                d['details'],
+            ])
+        resp = HttpResponse(buf.getvalue(), content_type='text/csv; charset=utf-8')
+        resp['Content-Disposition'] = 'attachment; filename="itmu_ehaat_security_logs.csv"'
+        return resp
+
+    total_count = qs.count()
+    logs_data = [log.to_dict() for log in qs[:200]]
+    distinct_actions = list(AdminActivityLog.objects.values_list('action', flat=True).distinct().order_by('action'))
+
+    return JsonResponse({
+        'status': 'success',
+        'count': total_count,
+        'logs': logs_data,
+        'actions': distinct_actions,
+    })
+
+
+@require_http_methods(["GET"])
+def admin_settings_system_info(request):
+    """Return safe, non-sensitive live system health and runtime metadata."""
+    admin = _get_admin_user(request)
+    if not admin:
+        return JsonResponse({'status': 'error', 'code': 'ACCESS_DENIED', 'message': 'Admin authentication required.'}, status=401)
+
+    db_connected = False
+    try:
+        with connection.cursor() as cursor:
+            cursor.execute("SELECT 1")
+            cursor.fetchone()
+        db_connected = True
+    except Exception:
+        db_connected = False
+
+    raw_engine = str(settings.DATABASES.get('default', {}).get('ENGINE', '')).lower()
+    if 'mysql' in raw_engine:
+        db_type = 'MySQL'
+    elif 'postgres' in raw_engine:
+        db_type = 'PostgreSQL'
+    elif 'sqlite' in raw_engine:
+        db_type = 'SQLite'
+    else:
+        db_type = 'Relational DB'
+
+    cfg = StoreSettings.get_solo()
+    latest_log = AdminActivityLog.objects.order_by('-created_at').first()
+    last_updated = ''
+    if cfg.updated_at:
+        last_updated = timezone.localtime(cfg.updated_at).strftime('%d %b %Y, %I:%M %p')
+    elif latest_log and latest_log.created_at:
+        last_updated = timezone.localtime(latest_log.created_at).strftime('%d %b %Y, %I:%M %p')
+
+    return JsonResponse({
+        'status': 'success',
+        'system': {
+            'application_name': cfg.store_name or 'ITM E-Haat',
+            'application_version': '1.0.0',
+            'database_status': 'Connected' if db_connected else 'Disconnected',
+            'database_engine': db_type,
+            'backend_api_status': 'Operational',
+            'environment': 'Development' if settings.DEBUG else 'Production',
+            'django_version': django.get_version(),
+            'python_version': platform.python_version(),
+            'timezone': getattr(settings, 'TIME_ZONE', 'Asia/Kolkata'),
+            'last_updated': last_updated or 'Just initialized',
+            'records_summary': {
+                'products': Product.objects.count(),
+                'categories': Category.objects.count(),
+                'orders': Order.objects.count(),
+                'customers': User.objects.filter(is_staff=False, is_superuser=False).count(),
+                'audit_logs': AdminActivityLog.objects.count(),
+            }
+        }
+    })
+
+
+@require_http_methods(["GET"])
+def admin_notifications_list(request):
+    """Fetch live admin notifications ordered newest-first with unread count."""
+    admin = _get_admin_user(request)
+    if not admin:
+        return JsonResponse({'status': 'error', 'code': 'ACCESS_DENIED', 'message': 'Admin authentication required.'}, status=401)
+
+    try:
+        limit = min(50, max(1, int(request.GET.get('limit', 20))))
+    except (ValueError, TypeError):
+        limit = 20
+
+    unread_count = AdminNotification.objects.filter(is_read=False).count()
+    items = AdminNotification.objects.all().order_by('-created_at')[:limit]
+    return JsonResponse({
+        'status': 'success',
+        'unread_count': unread_count,
+        'count': len(items),
+        'notifications': [n.to_dict() for n in items],
+    })
+
+
+@csrf_exempt
+@require_http_methods(["POST"])
+def admin_notifications_mark_read(request):
+    """Mark one or all admin notifications as read."""
+    admin = _get_admin_user(request)
+    if not admin:
+        return JsonResponse({'status': 'error', 'code': 'ACCESS_DENIED', 'message': 'Admin authentication required.'}, status=401)
+
+    try:
+        payload = json.loads(request.body.decode('utf-8')) if request.body else {}
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        payload = {}
+
+    notif_id = payload.get('id')
+    if notif_id is not None:
+        AdminNotification.objects.filter(pk=notif_id).update(is_read=True)
+    else:
+        AdminNotification.objects.filter(is_read=False).update(is_read=True)
+
+    unread_count = AdminNotification.objects.filter(is_read=False).count()
+    return JsonResponse({
+        'status': 'success',
+        'unread_count': unread_count,
+    })
+
 
 
 
